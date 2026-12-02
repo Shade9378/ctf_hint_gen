@@ -3,9 +3,10 @@ import subprocess
 
 
 class DockerExecutor:
-    def __init__(self, container_name: str, cwd: str = "/challenge"):
+    def __init__(self, container_name: str, cwd: str = "/challenge", timeout: int = 60):
         self.container_name = container_name
         self.cwd = cwd
+        self.timeout = timeout
 
     def run(self, cmd: str) -> dict:
         script = f"""
@@ -17,9 +18,10 @@ printf '__LOGGER_PWD__:%s\\n' "$PWD"
 """
 
         result = subprocess.run(
-            ["docker", "exec", self.container_name, "bash", "-lc", script],
+            ["docker", "exec", self.container_name, "timeout", str(self.timeout), "bash", "-lc", script],
             capture_output=True,
             text=True,
+            timeout=self.timeout + 5,
         )
 
         raw_stdout = result.stdout
@@ -50,7 +52,7 @@ printf '__LOGGER_PWD__:%s\\n' "$PWD"
         return {
             "cmd": cmd,
             "output": output,
-            "exit_code": exit_code,
+            "exit_code": exit_code if exit_code is not None else result.returncode,
             "cwd": self.cwd,
             "container": self.container_name,
         }

@@ -4,10 +4,10 @@ import json
 from pathlib import Path
 
 from src.common.utils import read_log
-from src.systems.rule_based_system import RuleBasedSystem
+from src.systems.rule_based import RuleBasedSystem
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def write_test_log(path: Path) -> None:
@@ -75,17 +75,14 @@ def print_json(title: str, data: dict) -> None:
 
 
 if __name__ == "__main__":
-    log_path = ROOT / "data" / "logs" / "test_rule_based.jsonl"
+    log_path = ROOT / ".runtime" / "test_logs" / "rule_based.jsonl"
     write_test_log(log_path)
 
     system = RuleBasedSystem(
         progress_model_path=ROOT
-        / "data"
-        / "challenges"
-        / "private"
-        / "operation_oni"
-        / "solution_model.json",
-        hint_template_path=ROOT / "data" / "hint_templates" / "rule_hint_templates.json",
+        / "tests"
+        / "fixtures"
+        / "operation_oni_model.json",
     )
 
     student_logs = read_log(log_path)
@@ -126,8 +123,8 @@ if __name__ == "__main__":
     assert "diagnostic" not in serialized
     assert "file_path" not in serialized
     assert "evidence_id" not in serialized
-    assert "step" not in serialized
-    assert "next_step" not in serialized
-    assert "target_step" not in serialized
+    assert '"step":' not in serialized
+    assert '"next_step":' not in serialized
+    assert '"target_step":' not in serialized
 
     print("\nrule_based_sys smoke test passed")

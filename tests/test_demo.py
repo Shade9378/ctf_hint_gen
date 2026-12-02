@@ -1,0 +1,92 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from src.common.milestones import normalize_model
+from src.common.model_json import response_text, GRAPH_SCHEMA
+from src.demo.catalog import ROOT, challenges, select, digest, flags_in
+from src.demo.reference_steps import reference_steps
+from src.demo.runtime import stage, rule_model
+
+
+class DemoTests(unittest.TestCase):
+    def test_nine_challenges_cover_every_category_and_tier(self):
+        specs = list(challenges().values())
+        self.assertEqual(len(specs), 9)
+        for category in ("Cryptography", "Reverse Engineering", "Forensics"):
+            self.assertEqual({s["difficulty"] for s in specs if s["category"] == category},
+                             {"easy", "medium", "hard"})
+
+    def test_each_reference_path_has_multiple_steps(self):
+        for cid in challenges():
+            with self.subTest(challenge=cid):
+                self.assertGreaterEqual(len(reference_steps(cid)), 3)
+                model = normalize_model(rule_model(cid), require_graph=True)
+                self.assertTrue(any(n["is_success"] for n in model["milestones"]))
+
+    def test_supplied_folder_aliases_are_preserved(self):
+        self.assertEqual(select("operation_oni")["source_dir"].name, "op_oni")
+        self.assertEqual(select("bloat_py")["source_dir"].name, "bload_py")
+        self.assertIn("webnet1-capture.pcap", select("webnet1")["files"])
+
+    def test_both_original_and_current_flag_wrappers(self):
+        self.assertEqual(flags_in("picoCTF{old} academy{new}"), ["picoCTF{old}", "academy{new}"])
+        self.assertEqual(flags_in("academy{line\nbreak}"), [])
+
+    def test_hash_checker_format_is_supported(self):
+        from src.components.flag_checker import make_flag_checker
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+            path = Path(folder) / "checker.json"
+            path.write_text(json.dumps({"flag_sha256": digest("academy{example}")}))
+            checker = make_flag_checker(path)
+            self.assertTrue(checker("academy{example}"))
+            self.assertFalse(checker("picoCTF{example}"))
+
+    def test_staging_copies_only_allowlisted_public_files(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+            base = Path(folder)
+            source = base / "source"
+            source.mkdir()
+            (source / "message.txt").write_text("2 3 4")
+            (source / "private_solution.json").write_text("do not copy")
+            destination = base / "backend"
+            with patch("src.demo.runtime.select", return_value={
+                "id":"basic_mod2", "title":"test", "context":"public context",
+                "source_dir":source, "files":["message.txt"], "flag_pattern":r"academy\{[^}]+\}"}), patch(
+                "src.demo.runtime.challenge_dir", return_value=destination):
+                public = stage("basic_mod2")
+            self.assertEqual({p.name for p in public.iterdir()}, {"message.txt", "CHALLENGE.md"})
+            self.assertTrue((destination / "rule_model.json").exists())
+
+    def test_cleanup_refuses_unrelated_docker_resources(self):
+        from src.demo.runtime import stop
+        from types import SimpleNamespace
+        inspected = SimpleNamespace(returncode=0, stdout=json.dumps([{"Config":{"Labels":{}}}]))
+        with patch("src.demo.runtime.docker", return_value=inspected) as call:
+            with self.assertRaises(ValueError):
+                stop({"id":"example", "container":"unrelated"})
+        self.assertEqual(call.call_args.args, ("inspect", "unrelated"))
+
+    def test_constrained_graph_keeps_generic_schema_unchanged(self):
+        from src.common.model_json import linear_demo_graph
+        constrained = linear_demo_graph(GRAPH_SCHEMA, [["first"],["second"],["flag"]])
+        self.assertIn("items", GRAPH_SCHEMA["properties"]["milestones"])
+        nodes = constrained["properties"]["milestones"]["prefixItems"]
+        self.assertEqual(nodes[0]["properties"]["prerequisites"]["const"], [])
+        self.assertEqual(nodes[-1]["properties"]["successors"]["const"], [])
+        self.assertEqual(nodes[1]["properties"]["output_evidence"]["enum"], ["second"])
+
+    def test_model_schema_is_used_without_an_api_key(self):
+        class StructuredFake:
+            def generate_structured(self, prompt, schema):
+                self.schema = schema
+                return {"marker": "local"}
+        model = StructuredFake()
+        self.assertEqual(json.loads(response_text(model, "test", GRAPH_SCHEMA)), {"marker":"local"})
+        self.assertIs(model.schema, GRAPH_SCHEMA)
+
+
+if __name__ == "__main__":
+    unittest.main()

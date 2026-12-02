@@ -1,0 +1,17 @@
+FROM ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash coreutils findutils grep sed gawk file binutils xxd gzip unzip zip \
+    python3 python3-pip python3-sympy python3-pil python3-cryptography \
+    python3-pycryptodome default-jdk-headless libimage-exiftool-perl \
+    sleuthkit openssh-client openssh-server openssl tshark tcpdump \
+    gdb ltrace strace make gcc libc6-dev nano vim-tiny less curl wget \
+    poppler-utils tesseract-ocr ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 1000 --shell /bin/bash learner \
+    && useradd --create-home --uid 1001 --shell /bin/bash ctf-player \
+    && mkdir -p /challenge /run/sshd \
+    && chown learner:learner /challenge
+WORKDIR /challenge
+USER learner
+CMD ["sleep", "infinity"]

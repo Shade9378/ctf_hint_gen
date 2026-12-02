@@ -1,5 +1,6 @@
 import json
 import uuid
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -13,7 +14,7 @@ def timestamp() -> str:
 
 def make_session_log_path(folder_name: str) -> Path:
     """
-    Create one new log file inside data/logs/<folder_name>/.
+    Create one uniquely named log file inside data/logs/<folder_name>/.
 
     Example:
     data/logs/student/06-29-2026_11-42-08.jsonl
@@ -22,19 +23,21 @@ def make_session_log_path(folder_name: str) -> Path:
     log_dir = LOG_ROOT / folder_name
     log_dir.mkdir(parents=True, exist_ok=True)
 
-    filename = datetime.now().strftime("%m-%d-%Y_%H-%M-%S.jsonl")
+    filename = datetime.now().strftime("%m-%d-%Y_%H-%M-%S_") + uuid.uuid4().hex + ".jsonl"
     return log_dir / filename
 
 
 class Logger:
     def __init__(self, folder_name: str, log_path: Path | None = None):
         self.folder_name = folder_name
+        self.lock = threading.Lock()
         self.log_path = log_path or make_session_log_path(folder_name)
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
 
     def write(self, entry: dict) -> dict:
-        with self.log_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        with self.lock:
+            with self.log_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
         return entry
 
     def event(

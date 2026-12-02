@@ -8,4 +8,14 @@ __pycache__/
 
 hint_gen.egg-info
 
-data/challenges/private/test_challenge.json
+
+/docs/
+
+/models/
+/.cache/huggingface/
+/huggingface/
+/.hf/
+*.safetensors
+*.gguf
+*.ggml
+pytorch_model*.bin

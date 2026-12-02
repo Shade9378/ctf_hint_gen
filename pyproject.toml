@@ -6,7 +6,10 @@ build-backend = "setuptools.build_meta"
 name = "hint-gen"
 version = "0.1.0"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = ["prompt_toolkit", "anthropic"]
+
+[project.optional-dependencies]
+local-model = ["torch>=2.7", "transformers>=4.57,<5", "accelerate>=1", "xgrammar>=0.2.9,<0.3"]
 
 [tool.setuptools.packages.find]
 where = ["."]

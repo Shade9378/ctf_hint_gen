@@ -8,14 +8,12 @@ from src.components.rule_based.hint_gen import HintGenerator
 from src.components.rule_based.milestone_matcher import MilestoneMatcher
 
 class RuleBasedSystem:
-    def __init__(self, progress_model_path: str | Path, hint_template_path: str | Path):
+    def __init__(self, progress_model_path: str | Path):
         self.progress_model_path = Path(progress_model_path)
-        self.hint_template_path = Path(hint_template_path)
         self.progress_model = self._load_json(self.progress_model_path)
-        self.hint_templates = self._load_json(self.hint_template_path)
 
         self.matcher = MilestoneMatcher(self.progress_model)
-        self.hint_generator = HintGenerator(self.hint_templates)
+        self.hint_generator = HintGenerator()
 
     def run(
         self,
@@ -32,18 +30,14 @@ class RuleBasedSystem:
         else:
             status = "hint_generated"
             target_milestone = match_result["next_milestone"]
-            hints = self.hint_generator.generate(target_milestone)
+            hints = self.hint_generator.generate(
+                target_milestone, verify_action=match_result["hint_mode"] == "verify_action")
 
         return {
             "status": status,
-            "source": "rule_based_output_milestone_system",
+            "source": "rule_based_milestone_graph",
             "challenge_id": self.progress_model.get("challenge_id"),
-            "student_state": {
-                "solved": match_result["solved"],
-                "success_match": match_result["success_match"],
-                "milestones": match_result["milestones"],
-                "next_milestone": target_milestone,
-            },
+            "student_state": match_result,
             "solution": {
                 "progress_model_path": str(self.progress_model_path),
                 "policy": self.progress_model.get("policy", {}),
@@ -52,7 +46,7 @@ class RuleBasedSystem:
             "controller_result": None,
             "hint_result": {
                 "status": "no_hint_needed" if target_milestone is None else "hints_generated",
-                "target_milestone": None if target_milestone is None else target_milestone.get("milestone"),
+                "target_milestone": None if target_milestone is None else target_milestone["id"],
                 "hints": hints,
             },
         }

@@ -1,122 +1,48 @@
-import shlex
+import argparse
 from pathlib import Path
 
-from prompt_toolkit import PromptSession
-from prompt_toolkit.history import FileHistory
-
-from src.common.executor import DockerExecutor
-from src.common.logger import Logger
+from src.components.retrieval import KnowledgeRetriever
+from src.student_shell import StudentShell
 
 
-CONTAINER_NAME = "student_shell"
-
-
-class StudentShell:
-    def __init__(self, container_name: str = CONTAINER_NAME):
-        self.shell = DockerExecutor(container_name=container_name)
-        self.logger = Logger(folder_name="student")
-
-        self.logger.event(
-            action_type="system_start",
-            output=f"Client shell started. Container={container_name}",
-            cwd=self.shell.cwd,
-            container=container_name,
-        )
-
-    def run_command(self, cmd: str) -> dict:
-        result = self.shell.run(cmd)
-
-        return self.logger.event(
-            action_type="shell_command",
-            cmd=result["cmd"],
-            output=result["output"],
-            exit_code=result["exit_code"],
-            cwd=result["cwd"],
-            container=result["container"],
-        )
-
-    def handle_hint_request(self, cmd: str) -> dict:
-        parts = shlex.split(cmd)
-
-        system_requested = None
-        system_type = "trad"  # default fallback
-
-        if "--sys" in parts:
-            sys_index = parts.index("--sys")
-
-            if sys_index + 1 < len(parts):
-                system_requested = parts[sys_index + 1]
-
-                if system_requested in {"llm", "hybrid", "trad"}:
-                    system_type = system_requested
-
-        hint_text = (
-            f"[debug] requested_system={system_requested or '(none)'}; "
-            f"selected_system={system_type}"
-        )
-
-        return self.logger.event(
-            action_type="hint_request",
-            cmd=cmd,
-            output=hint_text,
-            exit_code=0,
-            cwd=self.shell.cwd,
-            system_requested=system_requested,
-            system_selected=system_type,
-        )
-
-    def repl(self):
-        print("Client shell started. Type commands. Type 'exit' to quit.")
-        print(f"Logging to: {self.logger.log_path}")
-
-        history_path = Path("data/logs/.client_shell_history")
-        history_path.parent.mkdir(parents=True, exist_ok=True)
-
-        session = PromptSession(
-            history=FileHistory(str(history_path))
-        )
-
-        while True:
-            try:
-                cmd = session.prompt(f"ctf:{self.shell.cwd}$ ").strip()
-            except EOFError:
-                self.logger.event(
-                    action_type="system_exit",
-                    output="Client shell exited with EOF.",
-                    exit_code=0,
-                    cwd=self.shell.cwd,
-                )
-                break
-
-            if not cmd:
-                continue
-
-            if cmd in {"exit", "quit"}:
-                self.logger.event(
-                    action_type="system_exit",
-                    cmd=cmd,
-                    output="Client shell exited by user.",
-                    exit_code=0,
-                    cwd=self.shell.cwd,
-                )
-                print("Exiting client shell.")
-                break
-
-            try:
-                parts = shlex.split(cmd)
-            except ValueError as e:
-                print(f"Parse error: {e}")
-                continue
-
-            if parts and parts[0] == "hint":
-                entry = self.handle_hint_request(cmd)
-            else:
-                entry = self.run_command(cmd)
-
-            if entry["output"]:
-                print(entry["output"])
+def main():
+    parser = argparse.ArgumentParser(description="Progress-aware CTF hint systems")
+    parser.add_argument("--container", default="student_shell")
+    parser.add_argument("--solver-container", default="llm_shell")
+    parser.add_argument("--context", required=True, help="UTF-8 public challenge description file")
+    parser.add_argument("--rule-model", help="Instructor-authored milestone JSON")
+    parser.add_argument("--private-challenge", help="Private JSON with the checker flag")
+    parser.add_argument("--solution", help="Private verified solution cache JSON")
+    parser.add_argument("--hybrid-model", help="Generated hybrid graph JSON")
+    parser.add_argument("--knowledge-dir", help="Local knowledge base of .md, .txt, or .json files")
+    parser.add_argument("--web-retrieval", action="store_true", help="Enable web search during solving and direct-LLM hints")
+    parser.add_argument("--provider", choices=["hf", "anthropic"], default="hf")
+    parser.add_argument("--hf-model", default="Qwen/Qwen3-1.7B")
+    parser.add_argument("--use-llm", action="store_true", help="Enable the selected model provider")
+    parser.add_argument("--refresh-solution", action="store_true", help="Solve again and incorporate a novel verified path")
+    args = parser.parse_args()
+    if args.refresh_solution and (not args.use_llm or not args.solution or not args.private_challenge):
+        parser.error("--refresh-solution requires --use-llm, --solution, and --private-challenge")
+    model = None
+    if args.use_llm:
+        if args.provider == "hf":
+            from src.local_model import HuggingFaceModelClient
+            model = HuggingFaceModelClient(args.hf_model)
+        else:
+            from src.model_client import ModelClient
+            model = ModelClient()
+    shell = StudentShell(
+        container_name=args.container, solver_container_name=args.solver_container,
+        model_client=model, challenge_context=Path(args.context).read_text(encoding="utf-8"),
+        private_challenge_path=args.private_challenge, solution_path=args.solution,
+        solution_model_path=args.rule_model, hybrid_model_path=args.hybrid_model,
+        retriever=KnowledgeRetriever(args.knowledge_dir, allow_web=args.web_retrieval),
+        prewarm_solution=bool(model and args.solution and not args.refresh_solution),
+    )
+    if args.refresh_solution:
+        shell.start_solution_generation(force=True)
+    shell.repl()
 
 
 if __name__ == "__main__":
-    shell = StudentShell()
-    shell.repl()
+    main()

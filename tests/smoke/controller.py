@@ -1,8 +1,13 @@
+import argparse
+
 from src.components.llm.controller import LLMController
 from tests.fake_model import FakeModelClient
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Controller smoke test")
+    parser.add_argument("--container", default="llm_shell")
+    args = parser.parse_args()
     fake_model = FakeModelClient(
         responses=[
             {
@@ -24,7 +29,7 @@ if __name__ == "__main__":
 
     controller = LLMController(
         model_client=fake_model,
-        container_name="llm_shell",
+        container_name=args.container,
         max_steps=5,
     )
 

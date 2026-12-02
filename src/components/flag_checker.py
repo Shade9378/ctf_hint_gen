@@ -1,5 +1,7 @@
 import json
 import re
+import hashlib
+import hmac
 from pathlib import Path
 
 
@@ -41,6 +43,12 @@ def make_flag_checker(private_challenge_path: str | Path):
     Load the private flag once and return a checker function.
     """
     challenge_data = load_private_challenge(private_challenge_path)
+    if "flag_sha256" in challenge_data:
+        expected = challenge_data["flag_sha256"]
+        def check_digest(candidate_flag: str) -> bool:
+            actual = hashlib.sha256(candidate_flag.strip().encode()).hexdigest()
+            return hmac.compare_digest(actual, expected)
+        return check_digest
     correct_flag = extract_flag(challenge_data)
 
     def check_flag(candidate_flag: str) -> bool:

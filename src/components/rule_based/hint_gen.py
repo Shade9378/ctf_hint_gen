@@ -2,18 +2,11 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-
-class _SafeFormatDict(dict):
-    def __missing__(self, key: str) -> str:
-        return "{" + key + "}"
+from src.common.milestones import HINT_LEVELS
 
 
 class HintGenerator:
-    def __init__(self, templates: Dict[str, Any]):
-        self.templates = templates
-        self.levels = templates.get("levels", {})
-
-    def generate(self, milestone: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    def generate(self, milestone: Optional[Dict[str, Any]], *, verify_action=False) -> Dict[str, str]:
         """
         Expected shape:
         {
@@ -24,13 +17,14 @@ class HintGenerator:
         }
         """
         if milestone is None:
-            return {level_key: "" for level_key in self.levels.keys()}
+            return {level_key: "" for level_key in HINT_LEVELS}
 
-        context = _SafeFormatDict(milestone)
-        hints: Dict[str, str] = {}
+        if verify_action:
+            return milestone.get("verification_hints") or dict(zip(HINT_LEVELS, (
+                "An attempted action still needs evidence that it succeeded.",
+                "Check the result of your last action before proceeding.",
+                "Inspect the resulting artifact or state to verify success.",
+                "Verify the last action succeeded: " + milestone.get("observation", milestone["goal"]),
+            )))
 
-        for level_key, level_config in self.levels.items():
-            template = level_config.get("template", "")
-            hints[level_key] = template.format_map(context)
-
-        return hints
+        return dict(milestone["hints"])

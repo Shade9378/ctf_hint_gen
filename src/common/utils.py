@@ -17,30 +17,3 @@ def read_log(log_path: str | Path) -> list[dict]:
             entries.append(json.loads(line))
 
     return entries
-
-
-def compact_log(entries: list[dict], max_entries: int = 30) -> list[dict]:
-    """
-    Keep only the most useful fields for state planning.
-    """
-    compact = []
-
-    for entry in entries[-max_entries:]:
-        compact.append({
-            "time": entry.get("time"),
-            "action_type": entry.get("action_type"),
-            "cmd": entry.get("cmd"),
-            "output": truncate(entry.get("output", "")),
-            "exit_code": entry.get("exit_code"),
-            "cwd": entry.get("cwd"),
-            "system_selected": entry.get("system_selected"),
-        })
-
-    return compact
-
-
-def truncate(text: str, max_chars: int = 2000) -> str:
-    if len(text) <= max_chars:
-        return text
-
-    return text[:max_chars] + "\n...[truncated]..."
