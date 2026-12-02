@@ -1,1 +1,1 @@
-# progress-aware hint systems for Capture the flag (CTF) cybersecurity challenges
+# Progress-aware Hint Systems for Capture the flag (CTF) Cybersecurity Challenges
