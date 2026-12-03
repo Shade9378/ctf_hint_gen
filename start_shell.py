@@ -15,8 +15,9 @@ def main():
     parser.add_argument("--solution", help="Private verified solution cache JSON")
     parser.add_argument("--hybrid-model", help="Generated hybrid graph JSON")
     parser.add_argument("--knowledge-dir", help="Local knowledge base of .md, .txt, or .json files")
-    parser.add_argument("--web-retrieval", action="store_true", help="Enable web search during solving and direct-LLM hints")
-    parser.add_argument("--provider", choices=["hf", "anthropic"], default="hf")
+    parser.add_argument("--web-retrieval", action="store_true", help="Enable web search during hybrid solving")
+    parser.add_argument("--provider", choices=["hf", "openai", "anthropic", "api"], default="hf")
+    parser.add_argument("--api-model", help="API model ID, or use the provider model environment variable")
     parser.add_argument("--hf-model", default="Qwen/Qwen3-1.7B")
     parser.add_argument("--use-llm", action="store_true", help="Enable the selected model provider")
     parser.add_argument("--refresh-solution", action="store_true", help="Solve again and incorporate a novel verified path")
@@ -29,8 +30,9 @@ def main():
             from src.local_model import HuggingFaceModelClient
             model = HuggingFaceModelClient(args.hf_model)
         else:
-            from src.model_client import ModelClient
-            model = ModelClient()
+            from src.api_model import APIModelClient
+            model = APIModelClient.from_environment("compatible" if args.provider == "api" else args.provider,
+                                                   model=args.api_model)
     shell = StudentShell(
         container_name=args.container, solver_container_name=args.solver_container,
         model_client=model, challenge_context=Path(args.context).read_text(encoding="utf-8"),

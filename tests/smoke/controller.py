@@ -20,17 +20,13 @@ if __name__ == "__main__":
                 "cmd": "pwd",
                 "summary": "Check current directory.",
             },
-            {
-                "action": "stop",
-                "reason": "Fake test completed.",
-            },
         ]
     )
 
     controller = LLMController(
         model_client=fake_model,
         container_name=args.container,
-        max_steps=5,
+        max_steps=2,
     )
 
 

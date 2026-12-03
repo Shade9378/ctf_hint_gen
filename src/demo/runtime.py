@@ -2,13 +2,14 @@ import json
 import shutil
 import subprocess
 import uuid
-from pathlib import Path
+import shlex
 
 from src.common.artifacts import save_json
 from src.common.executor import DockerExecutor
 from src.common.milestones import HINT_LEVELS, normalize_model
-from src.demo.catalog import ROOT, RUNTIME, challenges, select, challenge_dir, digest, flags_in, check_answer
+from src.demo.catalog import RUNTIME, select, challenge_dir, digest, flags_in, check_answer
 from src.demo.reference_steps import reference_steps
+from src.demo.hints import HINTS
 
 IMAGE = "hint-demo:local"
 LABEL = "hint_gen.demo=1"
@@ -25,7 +26,6 @@ def stage(challenge_id):
     spec = select(challenge_id)
     directory = challenge_dir(challenge_id)
     public = directory / "public"
-    public.mkdir(parents=True, exist_ok=True)
     import hashlib
     hashes = {}
     for name in spec["files"]:
@@ -33,13 +33,15 @@ def stage(challenge_id):
         if not source.is_file():
             raise ValueError("Missing supplied challenge file: " + str(source))
         destination = "capture.pcap" if name == "webnet1-capture.pcap" else name
-        shutil.copyfile(source, public / destination)
         hashes[destination] = hashlib.sha256(source.read_bytes()).hexdigest()
-    context = spec["context"] + "\n\nAll supplied artifacts are already in /challenge. Work here; files persist between commands. Use redirected input for interactive programs. Python and Java, math libraries, file analysis and packet/forensics tools are preinstalled. Submit the complete recovered flag through the provided submit command.\n"
-    (public / "CHALLENGE.md").write_text(context, encoding="utf-8")
     prior = directory / "manifest.json"
     if prior.exists() and json.loads(prior.read_text())["artifact_sha256"] != hashes:
         raise ValueError("Challenge artifacts changed; use a separate demo directory or archive old generated state before reinitializing.")
+    public.mkdir(parents=True, exist_ok=True)
+    for name in spec["files"]:
+        destination = "capture.pcap" if name == "webnet1-capture.pcap" else name
+        shutil.copyfile(spec["source_dir"] / name, public / destination)
+    (public / "CHALLENGE.md").write_text(spec["context"] + "\n", encoding="utf-8")
     save_json(prior, dict(id=challenge_id, artifact_sha256=hashes))
     save_json(directory / "rule_model.json", rule_model(challenge_id))
     return public
@@ -58,12 +60,7 @@ def rule_model(challenge_id):
             prerequisites=[] if final or not index else [f"m{index}"],
             successors=[] if index >= len(steps)-2 else [f"m{index+2}"],
             prerequisite_mode="all", is_success=final,
-            hints=dict(zip(HINT_LEVELS, (
-                "Consider this goal: " + step["goal"] + ".",
-                "Look for evidence that you can " + step["goal"].lower() + ".",
-                "A useful method here is " + step["tool_used"] + ".",
-                step["next_cmd"],
-            ))),
+            hints=dict(zip(HINT_LEVELS, HINTS[challenge_id][index])),
         ))
     return normalize_model(dict(challenge_id=challenge_id, challenge_name=spec["title"],
                                 success_evidence=spec["flag_pattern"], milestones=nodes,
@@ -95,57 +92,144 @@ def ensure_oni():
         stop(session)
 
 
-def start(challenge_id, *, role="student", with_target=True):
-    public = stage(challenge_id)
-    token = uuid.uuid4().hex[:12]
-    name = f"hint-{challenge_id.replace('_','-')}-{role}-{token}"
-    network = name + "-net"
-    session = dict(id=token, challenge_id=challenge_id, role=role, container=name,
-                   network=network, target=None)
-    docker("network", "create", "--internal", "--label", LABEL, network)
+def persist_session(session):
+    if session.get("persistent", True):
+        save_json(RUNTIME / "sessions" / (session["id"] + ".json"), session)
+
+
+def inspect_resource(name, *, network=False):
+    inspected = docker(*(("network", "inspect", name) if network else ("inspect", name)), check=False)
+    if inspected.returncode == 0:
+        return json.loads(inspected.stdout)[0]
+    error = inspected.stderr.strip()
+    if "no such" in error.lower() or "not found" in error.lower():
+        return None
+    raise RuntimeError("Could not inspect demo resource: " + error)
+
+
+def remove_container(name):
+    resource = inspect_resource(name)
+    if resource is None:
+        return
+    labels = resource["Config"].get("Labels") or {}
+    if labels.get("hint_gen.demo") != "1":
+        raise ValueError("Refusing to remove a container not owned by this demo.")
+    removed = docker("rm", "-f", name, check=False)
+    if removed.returncode and inspect_resource(name) is not None:
+        raise RuntimeError("Could not remove demo container: " + removed.stderr.strip())
+
+
+def start_student(session, *, public=None):
+    if session.get("container"):
+        return
+    name = session["network"].removesuffix("-net")
+    persistent = session.get("persistent", True)
+    public = (public or stage(session["challenge_id"])) if persistent else None
+    session["container"] = name
     try:
-        docker("create", "--name", name, "--label", LABEL, "--network", network,
+        docker("create", "--name", name, "--label", LABEL, "--network", session["network"],
                "--cap-drop", "ALL", "--cap-add", "CHOWN", "--security-opt", "no-new-privileges",
                "--memory", "1g", "--cpus", "2", "--pids-limit", "128",
                "--env", "HOME=/home/learner", IMAGE)
-        docker("cp", str(public) + "/.", name + ":/challenge")
+        if persistent:
+            docker("cp", str(public) + "/.", name + ":/challenge")
+        else:
+            spec = select(session["challenge_id"])
+            for filename in spec["files"]:
+                destination = "capture.pcap" if filename == "webnet1-capture.pcap" else filename
+                docker("cp", str(spec["source_dir"] / filename), name + ":/challenge/" + destination)
         docker("start", name)
+        if not persistent:
+            docker("exec", "--user", "1000", name, "bash", "-c",
+                   "printf %s " + shlex.quote(spec["context"] + "\n") + " > /challenge/CHALLENGE.md")
         docker("exec", "--user", "root", name, "chown", "-R", "1000:1000", "/challenge")
-        if challenge_id == "operation_oni" and with_target:
-            config = ensure_oni()
-            target = name + "-ssh"
-            session["target"] = target
-            private = challenge_dir(challenge_id) / "service"
-            private.mkdir(exist_ok=True)
-            (private / "authorized_keys").write_text(config["authorized_key"] + "\n")
-            (private / "flag.txt").write_text(config["flag"] + "\n")
-            command = (
-                "mkdir -p /run/sshd /home/ctf-player/.ssh; "
-                "chown -R ctf-player:ctf-player /home/ctf-player; "
-                "chmod 700 /home/ctf-player/.ssh; chmod 600 /home/ctf-player/.ssh/authorized_keys; "
-                "chmod 400 /home/ctf-player/flag.txt; usermod -p '*' ctf-player; "
-                "rm -f /etc/ssh/ssh_host_*; ssh-keygen -A; "
-                "exec /usr/sbin/sshd -D -e -o PasswordAuthentication=no "
-                "-o KbdInteractiveAuthentication=no -o UsePAM=no -o PermitRootLogin=no "
-                "-o AllowUsers=ctf-player -o PrintMotd=no -o PrintLastLog=no"
-            )
-            docker("create", "--name", target, "--label", LABEL, "--network", network,
-                   "--network-alias", "oni-target", "--user", "root",
-                   "--memory", "256m", "--cpus", "1", "--pids-limit", "64",
-                   IMAGE, "bash", "-c", command)
+        persist_session(session)
+    except Exception:
+        remove_container(name)
+        session["container"] = None
+        persist_session(session)
+        raise
+
+
+def stop_instance(session):
+    if session.get("target"):
+        remove_container(session["target"])
+        session["target"] = None
+        persist_session(session)
+
+
+def launch_instance(session):
+    if session["challenge_id"] != "operation_oni":
+        raise ValueError("This challenge has no remote instance.")
+    if session.get("target"):
+        return
+    persistent = session.get("persistent", True)
+    config = ensure_oni() if persistent else json.loads((challenge_dir("operation_oni") / "oni.json").read_text())
+    target = session["network"].removesuffix("-net") + "-ssh"
+    session["target"] = target
+    private = challenge_dir("operation_oni") / "service"
+    if persistent:
+        private.mkdir(exist_ok=True)
+        (private / "authorized_keys").write_text(config["authorized_key"] + "\n")
+        (private / "flag.txt").write_text(config["flag"] + "\n")
+    network = session["network"]
+    try:
+        command = (
+            "mkdir -p /run/sshd /home/ctf-player/.ssh; "
+            "chown -R ctf-player:ctf-player /home/ctf-player; "
+            "chmod 700 /home/ctf-player/.ssh; chmod 600 /home/ctf-player/.ssh/authorized_keys; "
+            "chmod 400 /home/ctf-player/flag.txt; usermod -p '*' ctf-player; "
+            "rm -f /etc/ssh/ssh_host_*; ssh-keygen -A; "
+            "exec /usr/sbin/sshd -D -e -o PasswordAuthentication=no "
+            "-o KbdInteractiveAuthentication=no -o UsePAM=no -o PermitRootLogin=no "
+            "-o AllowUsers=ctf-player -o PrintMotd=no -o PrintLastLog=no"
+        )
+        docker("create", "--name", target, "--label", LABEL, "--network", network,
+               "--network-alias", "oni-target", "--user", "root",
+               "--memory", "256m", "--cpus", "1", "--pids-limit", "64",
+               IMAGE, "bash", "-c", command)
+        if persistent:
             docker("cp", private / "flag.txt", target + ":/home/ctf-player/flag.txt")
             keys_folder = private / ".ssh"
             keys_folder.mkdir(exist_ok=True)
             shutil.copyfile(private / "authorized_keys", keys_folder / "authorized_keys")
             docker("cp", keys_folder, target + ":/home/ctf-player/.ssh")
+        else:
             docker("start", target)
-            ready = DockerExecutor(name).run(
-                "for n in $(seq 1 30); do ssh-keyscan -T 1 oni-target >/dev/null 2>&1 && exit 0; sleep 0.2; done; exit 1")
-            if ready["exit_code"] != 0:
-                raise RuntimeError("Local Operation Oni SSH target did not become ready.")
-        sessions = RUNTIME / "sessions"
-        sessions.mkdir(exist_ok=True, parents=True)
-        save_json(sessions / (token + ".json"), session)
+            docker("exec", "--user", "root", target, "bash", "-c",
+                   "mkdir -p /home/ctf-player/.ssh; printf %s " + shlex.quote(config["flag"] + "\n") +
+                   " > /home/ctf-player/flag.txt; printf %s " + shlex.quote(config["authorized_key"] + "\n") +
+                   " > /home/ctf-player/.ssh/authorized_keys; chown -R ctf-player:ctf-player /home/ctf-player; "
+                   "chmod 700 /home/ctf-player/.ssh; chmod 600 /home/ctf-player/.ssh/authorized_keys; chmod 400 /home/ctf-player/flag.txt")
+        if persistent:
+            docker("start", target)
+        ready = DockerExecutor(target).run(
+            "for n in $(seq 1 30); do ssh-keyscan -T 1 localhost >/dev/null 2>&1 && exit 0; sleep 0.2; done; exit 1")
+        if ready["exit_code"] != 0:
+            raise RuntimeError("Local Operation Oni SSH target did not become ready.")
+        if session.get("container"):
+            # a restarted target get new host keys under the same local name
+            DockerExecutor(session["container"]).run("ssh-keygen -R oni-target >/dev/null 2>&1 || true")
+        persist_session(session)
+    except Exception:
+        stop_instance(session)
+        raise
+
+
+def start(challenge_id, *, role="student", with_target=True, with_student=True, persistent=True):
+    public = stage(challenge_id) if persistent else None
+    token = uuid.uuid4().hex[:12]
+    name = f"hint-{challenge_id.replace('_','-')}-{role}-{token}"
+    network = name + "-net"
+    session = dict(id=token, challenge_id=challenge_id, role=role, container=None,
+                   network=network, target=None, persistent=persistent)
+    docker("network", "create", "--internal", "--label", LABEL, network)
+    try:
+        if with_student:
+            start_student(session, public=public)
+        if challenge_id == "operation_oni" and with_target:
+            launch_instance(session)
+        persist_session(session)
         return session
     except Exception:
         stop(session)
@@ -153,23 +237,28 @@ def start(challenge_id, *, role="student", with_target=True):
 
 
 def stop(session):
+    errors = []
     for key in ("container", "target"):
         if session.get(key):
-            inspected = docker("inspect", session[key], check=False)
-            if inspected.returncode == 0:
-                labels = json.loads(inspected.stdout)[0]["Config"].get("Labels") or {}
-                if labels.get("hint_gen.demo") != "1":
-                    raise ValueError("Refusing to remove a container not owned by this demo.")
-                docker("rm", "-f", session[key], check=False)
+            try:
+                remove_container(session[key])
+            except Exception as exc:
+                errors.append(exc)
     if session.get("network"):
-        inspected = docker("network", "inspect", session["network"], check=False)
-        if inspected.returncode == 0:
-            labels = json.loads(inspected.stdout)[0].get("Labels") or {}
-            if labels.get("hint_gen.demo") != "1":
-                raise ValueError("Refusing to remove a network not owned by this demo.")
-            docker("network", "rm", session["network"], check=False)
+        try:
+            resource = inspect_resource(session["network"], network=True)
+            if resource is not None:
+                if (resource.get("Labels") or {}).get("hint_gen.demo") != "1":
+                    raise ValueError("Refusing to remove a network not owned by this demo.")
+                removed = docker("network", "rm", session["network"], check=False)
+                if removed.returncode and inspect_resource(session["network"], network=True) is not None:
+                    raise RuntimeError("Could not remove demo network: " + removed.stderr.strip())
+        except Exception as exc:
+            errors.append(exc)
+    if errors:
+        raise errors[0]
     path = RUNTIME / "sessions" / (session["id"] + ".json")
-    if path.exists():
+    if session.get("persistent", True) and path.exists():
         path.unlink()
 
 
@@ -208,7 +297,7 @@ def reference_solve(challenge_id):
 
 def doctor():
     required = "python3 java javac file xxd base64 openssl mmls fls icat exiftool tshark capinfos ssh ssh-keygen strings"
-    result = docker("run", "--rm", "--network", "none", IMAGE, "bash", "-c",
+    docker("run", "--rm", "--network", "none", IMAGE, "bash", "-c",
                     "for x in " + required + "; do command -v \"$x\" >/dev/null || exit 1; done; "
                     "python3 -c 'import sympy, PIL, cryptography; from Crypto.Cipher import AES'; test $(id -u) = 1000")
     return dict(status="passed", tools=required.split(), unprivileged_student=True)

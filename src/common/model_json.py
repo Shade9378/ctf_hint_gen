@@ -1,5 +1,6 @@
 import json
-from src.common.milestones import HINT_LEVELS
+import re
+from src.common.milestones import DEFAULT_FLAG_PATTERN, HINT_LEVELS
 
 HINT_SCHEMA = dict(type="object", properties={k: dict(type="string", minLength=1, maxLength=240) for k in HINT_LEVELS},
                    required=list(HINT_LEVELS), additionalProperties=False)
@@ -10,30 +11,23 @@ NODE_SCHEMA = dict(type="object", properties=dict(
     successors=dict(type="array", items=dict(type="string")),
     prerequisite_mode=dict(type="string", enum=["all", "any"]),
     hints=HINT_SCHEMA,
+    verification_hints=HINT_SCHEMA,
 ), required=["id", "goal", "output_evidence", "prerequisites", "successors", "prerequisite_mode", "hints"],
                   additionalProperties=False)
 GRAPH_SCHEMA = dict(type="object", properties=dict(
     challenge_id=dict(type="string"), challenge_name=dict(type="string"),
     success_evidence=dict(type="string"),
-    milestones=dict(type="array", items=NODE_SCHEMA, minItems=3, maxItems=4),
+    milestones=dict(type="array", items=NODE_SCHEMA, minItems=1, maxItems=8),
 ), required=["challenge_id", "challenge_name", "success_evidence", "milestones"], additionalProperties=False)
-DIRECT_SCHEMA = dict(type="object", properties=dict(
-    milestone_model=GRAPH_SCHEMA,
-    student_state=dict(type="object", properties=dict(
-        solved=dict(type="boolean"),
-        milestones=dict(type="array", items=dict(type="object", properties=dict(
-            id=dict(type="string"), status=dict(type="string", enum=["unreached", "attempted", "confirmed"])),
-            required=["id", "status"], additionalProperties=False)),
-        next_milestone=dict(type=["string", "null"])),
-        required=["solved", "milestones", "next_milestone"], additionalProperties=False),
-    hint_result=dict(type="object", properties=dict(
-        target_milestone=dict(type=["string", "null"]), hints=HINT_SCHEMA),
-        required=["target_milestone", "hints"], additionalProperties=False),
-), required=["milestone_model", "student_state", "hint_result"], additionalProperties=False)
+DIRECT_HINT_SCHEMA = dict(type="object", properties={
+    key: dict(type="string", minLength=1, maxLength=480) for key in HINT_LEVELS},
+    required=list(HINT_LEVELS), additionalProperties=False)
+DIRECT_SCHEMA = dict(type="object", properties=dict(hints=DIRECT_HINT_SCHEMA),
+                     required=["hints"], additionalProperties=False)
 ACTION_SCHEMA = dict(type="object", properties=dict(
-    action=dict(type="string", enum=["run_command", "submit_flag", "retrieve", "stop"]),
+    action=dict(type="string", enum=["run_command", "submit_flag", "retrieve"]),
     cmd=dict(type="string"), flag=dict(type="string"), query=dict(type="string"),
-    summary=dict(type="string"), reason=dict(type="string")),
+    summary=dict(type="string")),
     required=["action"], additionalProperties=False)
 
 
@@ -63,7 +57,8 @@ for _schema in (GRAPH_SCHEMA, DIRECT_SCHEMA):
 def linear_demo_graph(graph_schema, evidence_groups=None):
     import copy
     graph = copy.deepcopy(graph_schema)
-    template = graph["properties"]["milestones"]["items"]
+    milestones = graph["properties"]["milestones"]
+    template = milestones["items"] if isinstance(milestones.get("items"), dict) else milestones["prefixItems"][0]
     nodes = []
     for index in range(3):
         node = copy.deepcopy(template)
@@ -78,4 +73,50 @@ def linear_demo_graph(graph_schema, evidence_groups=None):
         nodes.append(node)
     graph["properties"]["milestones"] = {"type": "array", "prefixItems": nodes, "items": False,
                                             "minItems": 3, "maxItems": 3}
+    return graph
+
+
+def numbered_graph(graph_schema, *, topological=False):
+    import copy
+    graph = copy.deepcopy(graph_schema)
+    graph["properties"]["success_evidence"] = {"const": DEFAULT_FLAG_PATTERN}
+    array = graph["properties"]["milestones"]
+    maximum = array["maxItems"]
+    ids = [f"m{index+1}" for index in range(maximum)]
+    nodes = []
+    for index, mid in enumerate(ids):
+        node = copy.deepcopy(array["items"])
+        node["properties"]["id"] = {"const": mid}
+        node["properties"].pop("successors")
+        node["required"].remove("successors")
+        parents = ids[:index] if topological else [value for value in ids if value != mid]
+        if parents:
+            node["properties"]["prerequisites"]["items"] = {"enum": parents}
+        else:
+            node["properties"]["prerequisites"] = {"const": []}
+        nodes.append(node)
+    graph["properties"]["milestones"] = {"type": "array", "prefixItems": nodes,
+        "items": False, "minItems": array["minItems"], "maxItems": maximum}
+    return graph
+
+
+def complete_graph(graph, *, existing_model=None):
+    import copy
+    graph = copy.deepcopy(graph)
+    previous = {node["id"]: node for node in (existing_model or {}).get("milestones", [])}
+    by_id = {node["id"]: node for node in graph["milestones"]}
+    for node in by_id.values():
+        for field in ("input_evidence", "output_evidence"):
+            evidence = node.get(field)
+            if not evidence or (field == "output_evidence" and evidence == graph["success_evidence"]):
+                continue
+            if node["id"] in previous and evidence == previous[node["id"]].get(field):
+                continue
+            node[field] = re.escape(evidence)
+        node["successors"] = []
+    for node in by_id.values():
+        for parent in node["prerequisites"]:
+            if parent not in by_id:
+                raise ValueError("Unknown prerequisite: " + parent)
+            by_id[parent]["successors"].append(node["id"])
     return graph

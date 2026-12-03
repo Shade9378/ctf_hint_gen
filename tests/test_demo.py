@@ -12,6 +12,21 @@ from src.demo.runtime import stage, rule_model
 
 
 class DemoTests(unittest.TestCase):
+    def test_all_nine_models_have_distinct_four_level_hints_without_flag_values(self):
+        from src.common.milestones import HINT_LEVELS
+        from src.demo.hints import HINTS
+        self.assertEqual(set(HINTS), set(challenges()))
+        for cid in challenges():
+            model = rule_model(cid)
+            self.assertEqual(len(HINTS[cid]), len(reference_steps(cid)))
+            for node in model["milestones"]:
+                hints = [node["hints"][level] for level in HINT_LEVELS]
+                self.assertEqual(len(set(hints)), 4)
+                for hint in hints:
+                    self.assertGreater(len(hint.split()), 6)
+                    self.assertFalse(flags_in(hint), hint)
+                    self.assertTrue(hint.isascii(), hint)
+
     def test_nine_challenges_cover_every_category_and_tier(self):
         specs = list(challenges().values())
         self.assertEqual(len(specs), 9)
@@ -68,6 +83,54 @@ class DemoTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 stop({"id":"example", "container":"unrelated"})
         self.assertEqual(call.call_args.args, ("inspect", "unrelated"))
+
+    def test_staging_changed_artifacts_preserves_the_previous_snapshot(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as folder:
+            base = Path(folder)
+            source = base / "source"
+            source.mkdir()
+            (source / "message.txt").write_text("original")
+            destination = base / "backend"
+            spec = {"id": "basic_mod2", "title": "Test", "context": "Instructions",
+                    "source_dir": source, "files": ["message.txt"], "flag_pattern": r"academy\{[^}]+\}"}
+            with patch("src.demo.runtime.select", return_value=spec), patch(
+                "src.demo.runtime.challenge_dir", return_value=destination):
+                public = stage("basic_mod2")
+                manifest = (destination / "manifest.json").read_bytes()
+                (source / "message.txt").write_text("changed")
+                with self.assertRaisesRegex(ValueError, "artifacts changed"):
+                    stage("basic_mod2")
+            self.assertEqual((public / "message.txt").read_text(), "original")
+            self.assertEqual((destination / "manifest.json").read_bytes(), manifest)
+
+    def test_cleanup_attempts_other_resources_and_reports_failed_removal(self):
+        from src.demo.runtime import stop
+        from types import SimpleNamespace
+        calls = []
+
+        def docker(*args, **kwargs):
+            calls.append(args)
+            if args[:2] == ("network", "inspect"):
+                return SimpleNamespace(returncode=0, stdout=json.dumps([{"Labels": {"hint_gen.demo": "1"}}]))
+            if args[0] == "inspect":
+                return SimpleNamespace(returncode=0, stdout=json.dumps([{"Config": {"Labels": {"hint_gen.demo": "1"}}}]))
+            if args == ("rm", "-f", "student"):
+                return SimpleNamespace(returncode=1, stderr="resource busy")
+            return SimpleNamespace(returncode=0)
+
+        with patch("src.demo.runtime.docker", side_effect=docker):
+            with self.assertRaisesRegex(RuntimeError, "resource busy"):
+                stop({"id": "test", "container": "student", "target": "target", "network": "network", "persistent": False})
+        self.assertIn(("rm", "-f", "target"), calls)
+        self.assertIn(("network", "rm", "network"), calls)
+
+    def test_unavailable_docker_is_not_treated_as_an_absent_resource(self):
+        from src.demo.runtime import remove_container
+        from types import SimpleNamespace
+        with patch("src.demo.runtime.docker", return_value=SimpleNamespace(
+            returncode=1, stderr="Cannot connect to the Docker daemon")):
+            with self.assertRaisesRegex(RuntimeError, "Could not inspect"):
+                remove_container("owned-resource")
 
     def test_constrained_graph_keeps_generic_schema_unchanged(self):
         from src.common.model_json import linear_demo_graph

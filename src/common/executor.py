@@ -17,12 +17,23 @@ printf '\\n__LOGGER_EXIT_CODE__:%s\\n' "$rc"
 printf '__LOGGER_PWD__:%s\\n' "$PWD"
 """
 
-        result = subprocess.run(
-            ["docker", "exec", self.container_name, "timeout", str(self.timeout), "bash", "-lc", script],
-            capture_output=True,
-            text=True,
-            timeout=self.timeout + 5,
-        )
+        try:
+            result = subprocess.run(
+                ["docker", "exec", self.container_name, "timeout", str(self.timeout), "bash", "-lc", script],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=self.timeout + 5,
+            )
+        except subprocess.TimeoutExpired as exc:
+            output = exc.stdout or ""
+            if isinstance(output, bytes):
+                output = output.decode("utf-8", errors="replace")
+            return {"cmd": cmd, "output": output + "\nCommand timed out.", "exit_code": 124,
+                    "cwd": self.cwd, "container": self.container_name}
+        except OSError:
+            return {"cmd": cmd, "output": "Could not run Docker. Check that Docker is installed and running.",
+                    "exit_code": 127, "cwd": self.cwd, "container": self.container_name}
 
         raw_stdout = result.stdout
         stderr = result.stderr

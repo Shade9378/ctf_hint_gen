@@ -8,9 +8,9 @@ from src.components.rule_based.hint_gen import HintGenerator
 from src.components.rule_based.milestone_matcher import MilestoneMatcher
 
 class RuleBasedSystem:
-    def __init__(self, progress_model_path: str | Path):
-        self.progress_model_path = Path(progress_model_path)
-        self.progress_model = self._load_json(self.progress_model_path)
+    def __init__(self, progress_model_path: str | Path | None = None, *, progress_model=None):
+        self.progress_model_path = Path(progress_model_path) if progress_model_path else None
+        self.progress_model = progress_model if progress_model is not None else self._load_json(self.progress_model_path)
 
         self.matcher = MilestoneMatcher(self.progress_model)
         self.hint_generator = HintGenerator()

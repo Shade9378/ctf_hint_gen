@@ -1,0 +1,6 @@
+{
+  "provider": "anthropic",
+  "model": "YOUR_CLAUDE_MODEL_ID",
+  "api_key_env": "ANTHROPIC_API_KEY",
+  "thinking": "adaptive"
+}

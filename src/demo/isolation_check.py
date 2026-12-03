@@ -35,4 +35,7 @@ def check():
 
 
 if __name__ == "__main__":
-    print(json.dumps(check(), indent=2))
+    result = check()
+    print(json.dumps(result, indent=2))
+    if result["status"] != "passed":
+        raise SystemExit(1)

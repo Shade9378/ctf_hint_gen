@@ -7,6 +7,11 @@ __pycache__/
 *$py.class
 
 hint_gen.egg-info
+.env
+.env.*
+!.env.example
+/config/*.json
+!/config/*.example.json
 
 
 /docs/

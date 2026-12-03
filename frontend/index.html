@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f5f5">
+  <title>CTF challenges</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div id="connection-banner" class="connection-banner" role="status">
+    <span id="connection-message">Connecting...</span>
+    <button id="retry" hidden>Retry</button>
+  </div>
+  <main class="layout">
+    <aside class="challenge-column">
+      <nav id="challenge-list" aria-label="Challenges">Loading challenges...</nav>
+    </aside>
+    <section class="description-column" aria-labelledby="challenge-title">
+      <div class="challenge-content">
+      <h1 id="challenge-title">Challenge description</h1>
+      <p id="instructions" class="instructions">Select a challenge.</p>
+      <p id="files" class="files"></p>
+      <section id="instance-controls" class="instance-controls" aria-label="Challenge instance" hidden>
+        <p class="instance-label">INSTANCE</p>
+        <div class="instance-actions"><button id="launch-instance" class="launch-instance">Launch instance</button><button id="stop-instance" hidden>Stop instance</button></div>
+        <p id="instance-details" class="feedback" role="status">Additional details appear once you launch your instance.</p>
+      </section>
+      <form id="flag-form" class="flag-form">
+        <label class="sr-only" for="flag">Flag</label>
+        <input id="flag" autocomplete="off" spellcheck="false" maxlength="512" required disabled>
+        <button id="submit-flag" disabled>Submit flag</button>
+      </form>
+      <p id="flag-result" class="feedback" role="status"></p>
+      <div class="hint-controls">
+        <button id="hint-settings" class="icon-button" type="button" aria-label="Settings" title="Settings"><img src="icons/settings.svg" alt="" width="23" height="23"></button>
+        <button id="request-hint" disabled>Hint (4 left)</button>
+        <button id="cancel-llm" class="cancel-button" hidden>Cancel</button>
+      </div>
+      <div id="hint-result" class="hint-result" aria-live="polite"></div>
+      </div>
+      <section id="rule-panel" class="mode-panel" aria-label="Rule-based progress" hidden>
+        <section class="collapsible-section collapsed">
+        <h2><button class="log-disclosure" type="button" aria-expanded="false" aria-controls="rule-progress-content"><img src="icons/chevron-right.svg" alt="" width="14" height="14">Evidence matching progress</button></h2>
+        <div id="rule-progress-content" hidden>
+        <p class="progress-label">Current progress</p><p id="current-progress"></p>
+        <p class="progress-label">Evidence</p><ul id="matched-evidence"></ul>
+        <p class="progress-label">Next milestones</p><ul id="next-milestones"></ul>
+        </div>
+        </section>
+      </section>
+      <section id="llm-panel" class="mode-panel" aria-label="LLM request log" hidden>
+        <section class="log-section collapsible-section collapsed">
+          <div class="log-heading"><h2><button class="log-disclosure" type="button" aria-expanded="false" aria-controls="llm-log"><img src="icons/chevron-right.svg" alt="" width="14" height="14">LLM request log</button></h2><button class="download-log" type="button" data-system="llm" disabled>Download log</button></div>
+          <div id="llm-log" class="iteration-log" hidden></div>
+        </section>
+      </section>
+      <section id="hybrid-panel" class="mode-panel" aria-label="Hybrid model generation" hidden>
+        <section class="collapsible-section collapsed">
+        <h2><button class="log-disclosure" type="button" aria-expanded="false" aria-controls="generation-content"><img src="icons/chevron-right.svg" alt="" width="14" height="14">Generate milestone model</button></h2>
+        <div id="generation-content" hidden>
+        <div class="generation-limits">
+          <label for="solving-loops">Solving loop limit<input id="solving-loops" type="number" min="1" step="1" title="Maximum solve attempts; blank means no limit"></label>
+          <label for="max-steps">Max steps<input id="max-steps" type="number" min="1" step="1" title="Maximum actions per attempt; blank means no limit"></label>
+          <label for="max-time">Max time (s)<input id="max-time" type="number" min="1" step="1" title="Overall generation time limit in seconds; blank means no limit"></label>
+          <label for="solution-paths">Solution paths<input id="solution-paths" type="number" min="1" step="1" value="1" title="Total distinct verified paths, including the first; blank means no count limit"></label>
+        </div>
+        <label id="token-limit-param" for="max-output-tokens">Token limit<input id="max-output-tokens" type="number" min="1" step="1" value="8192" required title="Maximum output tokens per model call, including reasoning and final JSON"></label>
+        <div class="generation-controls"><button id="generate-model" disabled>Generate model</button><button id="cancel-generation" class="cancel-button" hidden>Cancel</button></div>
+        <p id="generation-status" class="feedback" role="status"></p>
+        <section class="log-section collapsible-section collapsed">
+          <div class="log-heading"><h2><button class="log-disclosure" type="button" aria-expanded="false" aria-controls="hybrid-log"><img src="icons/chevron-right.svg" alt="" width="14" height="14">Milestone model generation log</button></h2><button class="download-log" type="button" data-system="hybrid" disabled>Download log</button></div>
+          <div id="hybrid-log" class="iteration-log" hidden></div>
+        </section>
+        </div>
+        </section>
+        <section class="hybrid-progress collapsible-section collapsed">
+        <h2><button class="log-disclosure" type="button" aria-expanded="false" aria-controls="hybrid-progress-content"><img src="icons/chevron-right.svg" alt="" width="14" height="14">Evidence matching progress</button></h2>
+        <div id="hybrid-progress-content" hidden>
+        <p class="progress-label">Current progress</p><p id="hybrid-current-progress"></p>
+        <p class="progress-label">Evidence</p><ul id="hybrid-matched-evidence"></ul>
+        <p class="progress-label">Next milestones</p><ul id="hybrid-next-milestones"></ul>
+        </div>
+        </section>
+      </section>
+    </section>
+    <section id="workspace" class="workspace-column" aria-label="Workspace">
+      <div id="workspace-launcher" class="workspace-launcher">
+        <button id="start-session" disabled>Open workspace</button>
+        <p id="session-message" class="feedback" role="status"></p>
+      </div>
+      <div id="terminal" class="terminal" hidden>
+        <header class="terminal-toolbar"><span>Webshell</span><div><button id="clear-terminal">Clear</button><button id="end-session" title="Ends the session and deletes its generated milestone model and workspace files">Close workspace</button></div></header>
+        <div id="terminal-output" class="terminal-output" role="log" aria-label="Terminal output" tabindex="0"></div>
+        <form id="command-form" class="command-form">
+          <label id="prompt" for="command">ctf:/challenge$</label>
+          <textarea id="command" rows="1" aria-label="Terminal command" placeholder="Command" spellcheck="false" autocapitalize="off" autocomplete="off" disabled></textarea>
+          <button id="run-command" type="submit" disabled>Run</button>
+        </form>
+      </div>
+    </section>
+  </main>
+  <dialog id="settings-dialog">
+    <h2>Settings</h2>
+    <label class="theme-setting" for="dark-mode">Dark mode<input id="dark-mode" type="checkbox"></label>
+    <label for="hint-system">System</label>
+    <select id="hint-system"><option value="hybrid">Hybrid</option></select>
+    <button id="close-settings">Done</button>
+  </dialog>
+  <div id="notice" class="notice" role="alert" hidden></div>
+</body>
+</html>

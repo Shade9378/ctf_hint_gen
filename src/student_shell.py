@@ -7,7 +7,6 @@ from typing import Any, Optional
 from src.common.executor import DockerExecutor
 from src.common.logger import Logger
 from src.common.artifacts import save_json
-from src.common.utils import read_log
 from src.common.milestones import HINT_LEVELS
 from src.components.retrieval import KnowledgeRetriever
 from src.components.llm.milestone_gen import LLMMilestoneGenerator
@@ -42,9 +41,10 @@ class StudentShell:
         flag_checker: Optional[Any] = None,
         log_folder: str = "student",
         debug: bool = False,
+        logger=None,
     ):
         self.shell = DockerExecutor(container_name=container_name)
-        self.logger = Logger(folder_name=log_folder)
+        self.logger = logger if logger is not None else Logger(folder_name=log_folder)
         self.flag_checker = flag_checker
         self.debug = debug
 
@@ -85,6 +85,8 @@ class StudentShell:
             self.start_solution_generation()
 
     def run_command(self, cmd: str) -> dict:
+        if self.llm_system is not None:
+            self.llm_system.clear_cache()
         result = self.shell.run(cmd)
 
         return self.logger.event(
@@ -206,7 +208,7 @@ class StudentShell:
                 result,
                 hint_level=hint_level,
             )
-            exit_code = 1 if result.get("status") in {"failed", "solution_generation_failed"} else 0
+            exit_code = 0 if result.get("status") in {"hint_generated", "solved"} else 1
         except Exception as e:
             result = None
             hint_text = f"Hint generation failed: {e}"
@@ -310,22 +312,23 @@ class StudentShell:
         return 1
 
     def run_hint_system(self, *, system_type: str, hint_level: int) -> dict:
-        with self.logger.lock:
-            student_logs = read_log(self.logger.log_path)
+        student_logs = self.logger.read()
         if system_type == "llm":
             if self.model_client is None:
                 return {"status": "failed", "reason": "model_client is required for llm system."}
             if self.llm_system is None:
-                self.llm_system = LLMSystem(model_client=self.model_client, retriever=self.retriever)
+                self.llm_system = LLMSystem(model_client=self.model_client)
             return self.llm_system.run(student_state=student_logs, challenge_context=self.challenge_context)
         if system_type == "hybrid":
+            if self.hybrid_system is not None:
+                return self.hybrid_system.run(student_logs=student_logs, challenge_context=self.challenge_context)
             if self.hybrid_model_path is None or not self.hybrid_model_path.exists():
                 return {"status": "solution_not_ready" if self.model_status != "failed" else "failed",
                         "reason": self.model_error or "The verified hybrid milestone model is not ready yet."}
             system = HybridSystem(milestone_path=self.hybrid_model_path)
             self.hybrid_system = system
             return system.run(student_logs=student_logs, challenge_context=self.challenge_context)
-        if self.solution_model_path is None:
+        if self.solution_model_path is None and self.rulebased_system is None:
             return {"status": "failed", "reason": "An instructor-authored solution_model_path is required."}
         if self.rulebased_system is None:
             self.rulebased_system = RuleBasedSystem(progress_model_path=self.solution_model_path)

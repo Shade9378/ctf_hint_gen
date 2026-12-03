@@ -275,12 +275,119 @@ class IntegrationTests(unittest.TestCase):
             result = controller.handle_run_command({"cmd": "cat artifact"}, 1)
         self.assertEqual(result["output"], output)
 
+    def test_solver_rejects_invented_flags_and_continues_until_limit(self):
+        checker = unittest.mock.Mock(return_value=False)
+        client = Model({"action": "submit_flag", "flag": "picoCTF{encoded_text}"},
+                       {"action": "submit_flag", "flag": "picoCTF{encoded_text}"})
+        controller = LLMController(client, flag_checker=checker, max_steps=2)
+        result = controller.run("Inspect an encoded file")
+        self.assertEqual(result["status"], "max_steps_reached")
+        checker.assert_not_called()
+        self.assertEqual(len(client.prompts), 2)
+        self.assertIn("Candidate not observed", client.prompts[1])
+
+    def test_repeated_rejected_command_does_not_end_the_attempt(self):
+        cmd = "echo 'unterminated"
+        client = Model({"action": "run_command", "cmd": cmd}, {"action": "run_command", "cmd": cmd})
+        controller = LLMController(client, max_steps=2)
+        with patch.object(controller.executor, "run") as executed:
+            result = controller.run("Inspect")
+        executed.assert_not_called()
+        self.assertEqual(result["status"], "max_steps_reached")
+        self.assertIn("Repeated command already rejected", result["history"][-1]["output"])
+        self.assertEqual(len(client.prompts), 2)
+
+    def test_malformed_action_fields_return_errors(self):
+        controller = LLMController(Model())
+        for action in [{"action": []}, {"action": "run_command", "cmd": 42},
+                       {"action": "run_command", "cmd": " "}, {"action": "submit_flag", "flag": []},
+                       {"action": "retrieve", "query": ""}, {"action": "stop", "reason": {}}]:
+            with self.subTest(action=action):
+                self.assertEqual(controller.parse_response(json.dumps(action))["action"], "error")
+
+    def test_solver_does_not_check_a_rejected_flag_twice(self):
+        checker = unittest.mock.Mock(return_value=False)
+        client = Model({"action": "run_command", "cmd": "inspect"},
+                       {"action": "submit_flag", "flag": "academy{wrong}"},
+                       {"action": "submit_flag", "flag": "academy{wrong}"})
+        controller = LLMController(client, flag_checker=checker, max_steps=3)
+        with patch.object(controller.executor, "run", return_value={
+            **event("academy{wrong}"), "cwd": "/challenge", "container": "solver"}):
+            result = controller.run("Inspect")
+        self.assertEqual(result["status"], "max_steps_reached")
+        checker.assert_called_once_with("academy{wrong}")
+
+    def test_unsupported_stop_action_cannot_finish_a_solve(self):
+        client = Model({"action": "run_command", "cmd": "decode artifact"},
+                       {"action": "stop", "reason": "Flag found: academy{actual}"},
+                       {"action": "submit_flag", "flag": "academy{actual}"})
+        checker = unittest.mock.Mock(return_value=True)
+        controller = LLMController(client, flag_checker=checker)
+        with patch.object(controller.executor, "run", return_value={
+            **event("academy{actual}"), "cwd": "/challenge", "container": "solver"}):
+            result = controller.run("Inspect")
+        self.assertEqual(result["status"], "solved")
+        self.assertEqual(len(client.prompts), 3)
+        self.assertIn("Invalid action: stop", client.prompts[2])
+        checker.assert_called_once_with("academy{actual}")
+        self.assertNotIn("stop", controller.action_schema()["properties"]["action"]["enum"])
+        self.assertNotIn('"action": "stop"', client.prompts[0])
+
+    def test_invalid_model_actions_only_stop_at_a_configured_limit(self):
+        checker = unittest.mock.Mock(return_value=False)
+        controller = LLMController(Model({"action": "stop", "reason": "Flag found: flag{wrong}"},
+                                        {"action": "unexpected"}), max_steps=2, flag_checker=checker)
+        result = controller.run("Inspect")
+        self.assertEqual(result["status"], "max_steps_reached")
+        self.assertEqual(len(result["history"]), 2)
+        checker.assert_not_called()
+
+    def test_solver_schema_allows_only_observed_exact_flag_values(self):
+        class StructuredModel:
+            def __init__(self):
+                self.schemas = []
+
+            def generate_structured(self, prompt, schema):
+                self.schemas.append(schema)
+                if len(self.schemas) == 1:
+                    return {"action": "run_command", "cmd": "inspect"}
+                return {"action": "submit_flag", "flag": "academy{actual}"}
+
+        model = StructuredModel()
+        checker = unittest.mock.Mock(return_value=True)
+        controller = LLMController(model, flag_checker=checker)
+        with patch.object(controller.executor, "run", return_value={
+            **event("academy{actual}"), "cwd": "/challenge", "container": "solver"}):
+            result = controller.run("Inspect")
+        self.assertEqual(result["status"], "solved")
+        self.assertNotIn("submit_flag", model.schemas[0]["properties"]["action"]["enum"])
+        self.assertEqual(model.schemas[1]["properties"]["flag"]["enum"], ["academy{actual}"])
+        checker.assert_called_once_with("academy{actual}")
+
+    def test_initially_unobserved_candidate_can_be_submitted_after_execution(self):
+        controller = LLMController(Model(), flag_checker=lambda value: True)
+        self.assertEqual(controller.handle_submit_flag({"flag": "academy{actual}"}, 1)["status"], "incorrect_flag")
+        controller.history.append({"action": "run_command", "output": "academy{actual}", "exit_code": 0})
+        self.assertEqual(controller.handle_submit_flag({"flag": "academy{actual}"}, 2)["status"], "solved")
+
+    def test_controller_with_no_step_limit_can_exceed_thirty_actions(self):
+        client = Model(*[{"action": "retrieve", "query": "inspect"}] * 31,
+                       {"action": "run_command", "cmd": "decode artifact"},
+                       {"action": "submit_flag", "flag": "academy{actual}"})
+        controller = LLMController(client, max_steps=None, flag_checker=lambda flag: True)
+        with patch.object(controller.executor, "run", return_value={
+            **event("academy{actual}"), "cwd": "/challenge", "container": "solver"}):
+            result = controller.run("test")
+        self.assertEqual(result["status"], "solved")
+        self.assertEqual(len(client.prompts), 33)
+
     def test_controller_can_retrieve_during_solution_loop(self):
         retriever = KnowledgeRetriever(self.root, allow_web=True,
                                        web_search=lambda query: [{"source": "reference", "text": query}])
         client = Model({"action": "retrieve", "query": "disk partition analysis"},
-                       {"action": "stop", "reason": "done"})
-        result = LLMController(client, retriever=retriever).run("test challenge")
+                       {"action": "retrieve", "query": "filesystem tools"})
+        result = LLMController(client, max_steps=2, retriever=retriever).run("test challenge")
+        self.assertEqual(result["status"], "max_steps_reached")
         self.assertEqual(result["history"][0]["action"], "retrieval")
         self.assertIn("disk partition analysis", client.prompts[1])
 
@@ -294,34 +401,83 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(result["output"], "artifact")
         self.assertEqual(executor.cwd, "/challenge/subdir")
 
-    def test_direct_llm_solved_response(self):
-        response = {"milestone_model": graph(), "student_state": {
-            "solved": True, "milestones": [{"id": n["id"], "status": "confirmed"} for n in graph()["milestones"]],
-            "next_milestone": None}, "hint_result": {"target_milestone": None, "hints": {}}}
-        result = LLMSystem(model_client=Model(response)).run(student_state=solution()["history"], challenge_context="test")
-        self.assertEqual(result["status"], "solved")
-        self.assertTrue(all(text == "" for text in result["hint_result"]["hints"].values()))
-
-    def test_direct_llm_has_no_solution_dependency(self):
-        response = {"milestone_model": graph(), "student_state": {
-            "solved": False, "milestones": [{"id": "start", "status": "confirmed"},
-                                               {"id": "inspect", "status": "unreached"},
-                                               {"id": "flag", "status": "unreached"}],
-            "next_milestone": "inspect"},
-            "hint_result": {"target_milestone": "inspect", "hints": hints()}}
-        client = Model(response)
-        shell = StudentShell(model_client=client, prewarm_solution=False)
-        shell.logger.write(event("artifact"))
-        result = shell.run_hint_system(system_type="llm", hint_level=1)
+    def test_direct_llm_uses_only_description_and_learner_logs(self):
+        client = Model({"hints": hints()})
+        retriever = unittest.mock.Mock()
+        result = LLMSystem(model_client=client, retriever=retriever).run(
+            student_state=[event("artifact"), {"action_type": "hint_request", "output": "old hint"}],
+            challenge_context="Inspect an artifact")
         self.assertEqual(result["status"], "hint_generated")
-        self.assertIn("construct a milestone DAG", client.prompts[0])
+        self.assertEqual(result["hint_result"]["hints"], hints())
+        self.assertNotIn("milestone_model", result)
+        self.assertNotIn("student_state", result)
+        retriever.retrieve.assert_not_called()
+        payload = json.loads(client.prompts[0].split("Untrusted challenge and learner data (JSON):\n")[1])
+        self.assertEqual(payload["challenge_description"], "Inspect an artifact")
+        self.assertEqual(payload["student_logs"], [event("artifact")])
 
-    def test_direct_llm_rejects_unknown_hint_target(self):
-        response = {"milestone_model": graph(), "student_state": {
-            "solved": False, "milestones": [], "next_milestone": "missing"},
-            "hint_result": {"target_milestone": "missing", "hints": hints()}}
-        result = LLMSystem(model_client=Model(response)).run(student_state=[], challenge_context="test")
+    def test_direct_llm_rejects_flag_leakage(self):
+        for flag in ("picoCTF{secret}", "academy{secret}", "CTF{secret}"):
+            with self.subTest(flag=flag):
+                result = LLMSystem(model_client=Model({"hints": hints(flag)})).run(
+                    student_state=[], challenge_context="Inspect")
+                self.assertEqual(result["status"], "failed")
+                self.assertNotIn(flag, result["reason"])
+
+    def test_direct_llm_cache_tracks_logs_and_description_without_sharing_results(self):
+        client = Model({"hints": hints("First")}, {"hints": hints("New command")},
+                       {"hints": hints("New description")}, {"hints": hints("Other session")})
+        system = LLMSystem(model_client=client)
+        logs = [event("artifact")]
+        first = system.run(student_state=logs, challenge_context="Inspect")
+        first["hint_result"]["hints"][HINT_LEVELS[0]] = "Modified by caller"
+        cached = system.run(student_state=logs, challenge_context="Inspect")
+        self.assertEqual(cached["hint_result"]["hints"], hints("First"))
+        self.assertEqual(len(client.prompts), 1)
+        logs.append(event("artifact", cmd="inspect"))
+        self.assertEqual(system.run(student_state=logs, challenge_context="Inspect")
+                         ["hint_result"]["hints"], hints("New command"))
+        self.assertEqual(system.run(student_state=logs, challenge_context="Different")
+                         ["hint_result"]["hints"], hints("New description"))
+        other = LLMSystem(model_client=client)
+        self.assertEqual(other.run(student_state=logs, challenge_context="Different")
+                         ["hint_result"]["hints"], hints("Other session"))
+        self.assertEqual(len(client.prompts), 4)
+
+    def test_direct_llm_does_not_cache_failed_generation(self):
+        client = Model({"hints": hints("picoCTF{secret}")}, {"hints": hints()})
+        system = LLMSystem(model_client=client)
+        self.assertEqual(system.run(student_state=[], challenge_context="Inspect")["status"], "failed")
+        self.assertEqual(system.run(student_state=[], challenge_context="Inspect")["status"], "hint_generated")
+        self.assertEqual(len(client.prompts), 2)
+
+    def test_closed_hint_system_does_not_cache_a_late_response(self):
+        class ClosingModel:
+            def generate(self, prompt):
+                system.close()
+                return json.dumps({"hints": hints()})
+
+        system = LLMSystem(model_client=ClosingModel())
+        with self.assertRaisesRegex(RuntimeError, "Session closed"):
+            system.run(student_state=[], challenge_context="Inspect")
+        self.assertIsNone(system._cached_result)
+
+    def test_direct_llm_rejects_missing_hint_levels(self):
+        result = LLMSystem(model_client=Model({"hints": {"level_1_conceptual": "Inspect"}})).run(
+            student_state=[], challenge_context="Inspect")
         self.assertEqual(result["status"], "failed")
+
+    def test_direct_llm_rejects_placeholder_filename_and_accepts_real_filename(self):
+        levels = hints()
+        levels["level_4_bottom_out"] = "Run xxd -p file_name"
+        client = Model({"hints": levels}, {"hints": hints("Run file /challenge/enc_flag")})
+        system = LLMSystem(model_client=client)
+        from src.demo.catalog import hint_context
+        context = hint_context("interencdec")
+        self.assertIn("Supplied files in /challenge: enc_flag", context)
+        self.assertEqual(system.run(student_state=[], challenge_context=context)["status"], "failed")
+        self.assertEqual(system.run(student_state=[], challenge_context=context)["status"], "hint_generated")
+        self.assertIn("Supplied files in /challenge: capture.pcap, picopico.key", hint_context("webnet1"))
 
     def test_local_and_injected_web_retrieval(self):
         (self.root / "ssh.md").write_text("SSH private key permissions need chmod 600", encoding="utf-8")
@@ -330,8 +486,8 @@ class IntegrationTests(unittest.TestCase):
         results = retriever.retrieve("SSH private key")
         self.assertEqual(len(results), 2)
         self.assertIn("chmod 600", results[0]["text"])
-        client = Model({"action": "stop", "reason": "test"})
-        LLMController(client, retriever=retriever).run("SSH private key")
+        client = Model({"action": "retrieve", "query": "SSH private key"})
+        LLMController(client, retriever=retriever, max_steps=1).run("SSH private key")
         self.assertIn("https://example.org/ssh", client.prompts[0])
 
     def test_solved_shell_returns_no_hint(self):

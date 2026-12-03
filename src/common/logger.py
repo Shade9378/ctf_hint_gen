@@ -1,6 +1,7 @@
 import json
 import uuid
 import threading
+import copy
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -40,6 +41,11 @@ class Logger:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
         return entry
 
+    def read(self):
+        from src.common.utils import read_log
+        with self.lock:
+            return read_log(self.log_path)
+
     def event(
         self,
         *,
@@ -62,3 +68,30 @@ class Logger:
 
         entry.update(extra)
         return self.write(entry)
+
+
+class MemoryLogger(Logger):
+    def __init__(self, observer=None):
+        self.lock = threading.RLock()
+        self.log_path = None
+        self.entries = []
+        self.observer = observer
+        self.closed = False
+
+    def write(self, entry):
+        with self.lock:
+            if self.closed:
+                return entry
+            self.entries.append(copy.deepcopy(entry))
+        if self.observer:
+            self.observer(entry)
+        return entry
+
+    def read(self):
+        with self.lock:
+            return copy.deepcopy(self.entries)
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            self.entries.clear()

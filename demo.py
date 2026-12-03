@@ -5,7 +5,7 @@ import re
 
 from src.common.artifacts import save_json
 from src.common.model_json import linear_demo_graph
-from src.demo.catalog import ROOT, RUNTIME, challenges, select, challenge_dir, check_answer
+from src.demo.catalog import ROOT, RUNTIME, challenges, select, challenge_dir, check_answer, hint_context
 from src.demo.runtime import stage, start, stop, doctor, reference_solve, IMAGE
 from src.components.llm.milestone_gen import LLMMilestoneGenerator
 from src.systems.rule_based import RuleBasedSystem
@@ -16,6 +16,9 @@ from src.systems.llm import LLMSystem
 def model_client(args):
     if args.model == "none":
         return None
+    if args.model in {"api", "openai", "anthropic"}:
+        from src.api_model import APIModelClient
+        return APIModelClient.from_environment("compatible" if args.model == "api" else args.model)
     from src.local_model import HuggingFaceModelClient, DEFAULT_MODEL
     return HuggingFaceModelClient(model=getattr(args, "hf_model", None) or DEFAULT_MODEL,
                                   device=getattr(args, "device", "auto"))
@@ -131,12 +134,12 @@ def main():
         p = commands.add_parser(command)
         p.add_argument("challenge", nargs="?", choices=list(challenges()))
         p.add_argument("--all", action="store_true")
-        p.add_argument("--model", choices=["hf", "none"], default="hf" if command == "prepare" else "none")
+        p.add_argument("--model", choices=["hf", "api", "openai", "anthropic", "none"], default="hf" if command == "prepare" else "none")
         p.add_argument("--hf-model")
         p.add_argument("--device", default="auto")
     play = commands.add_parser("play")
     play.add_argument("challenge", choices=list(challenges()))
-    play.add_argument("--model", choices=["hf", "none"], default="hf")
+    play.add_argument("--model", choices=["hf", "api", "openai", "anthropic", "none"], default="hf")
     play.add_argument("--hf-model")
     play.add_argument("--device", default="auto")
     cleanup = commands.add_parser("stop")
@@ -171,7 +174,7 @@ def main():
         session = start(cid)
         print("Session " + session["id"] + " started. Type hint, hint --llm, hint --hybrid, or submit <flag>.")
         try:
-            shell = StudentShell(model_client=model, challenge_context=select(cid)["context"],
+            shell = StudentShell(model_client=model, challenge_context=hint_context(cid),
                 solution_model_path=directory / "rule_model.json",
                 hybrid_model_path=directory / "hybrid_model.json",
                 container_name=session["container"], prewarm_solution=False,
@@ -193,7 +196,7 @@ def main():
                 outcomes[cid] = dict(status="passed", steps=len(solution["history"]))
             elif args.command == "prepare":
                 if model is None:
-                    raise ValueError("Hybrid preparation needs --model hf.")
+                    raise ValueError("Hybrid preparation needs --model hf, openai, anthropic or api.")
                 if not (challenge_dir(cid) / "solution.json").exists():
                     reference_solve(cid)
                 generated = prepare_hybrid(cid, model)
