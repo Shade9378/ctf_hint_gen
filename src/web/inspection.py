@@ -58,7 +58,9 @@ def progress_panel(workspace, system):
         "current": {"id": current["id"], "goal": goals[current["id"]], "status": current["status"]} if current else None,
         "evidence": [{"id": item["id"], "source": item.get("matched_source"), "text": item.get("matched_text"),
                       "command": item.get("cmd")} for item in reached if item.get("matched_text")],
-        "next": [{"id": mid, "goal": goals[mid]} for mid in state.get("ready_milestones", [])],
+        "next": [{"id": mid, "goal": goals[mid], "recommended": bool(state.get("next_milestone"))
+                  and mid == state["next_milestone"]["id"]} for mid in state.get("ready_milestones", [])],
+        "completion_plan": state.get("completion_plan"),
         "solved": state.get("solved", False),
     }
 

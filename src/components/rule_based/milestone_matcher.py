@@ -1,13 +1,16 @@
 import re
 from typing import Any
 
-from src.common.milestones import learner_events, normalize_model
+from src.common.milestones import learner_events, normalize_model, incoming_edges
+from src.components.rule_based.completion_planner import CompletionPlanner
 
 
 class MilestoneMatcher:
     def __init__(self, progress_model: dict[str, Any]):
         self.progress_model = normalize_model(progress_model)
         self.milestones = self.progress_model["milestones"]
+        self.incoming = incoming_edges(self.milestones)
+        self.planner = CompletionPlanner(self.milestones, self.incoming)
         self.success_evidence = self.progress_model["success_evidence"]
 
     def match(self, student_logs: list[dict[str, Any]]) -> dict[str, Any]:
@@ -21,8 +24,8 @@ class MilestoneMatcher:
         } for n in self.milestones}
 
         def eligible(node):
-            values = [states[p]["reached"] for p in node["prerequisites"]]
-            return not values or (any(values) if node["prerequisite_mode"] == "any" else all(values))
+            values = [states[p]["reached"] for p in self.incoming[node["id"]]]
+            return not values or (any(values) if node["join_mode"] == "any" else all(values))
 
         success_match = None
         for index, entry in enumerate(student_logs):
@@ -43,7 +46,7 @@ class MilestoneMatcher:
                     if input_match:
                         state["attempted"] = True
                         state["status"] = "attempted"
-                    match = output_match or (input_match if successful and not node.get("output_evidence") else None)
+                    match = output_match or (input_match if not node.get("output_evidence") else None)
                     if match is None:
                         continue
                     state.update(
@@ -65,16 +68,20 @@ class MilestoneMatcher:
         pending = [n for n in self.milestones if states[n["id"]]["reached"] and
                    not states[n["id"]]["confirmed"] and n["successors"] and
                    not any(states[s]["reached"] for s in n["successors"])]
-        # newest reached predecessor give the active branch first choice
-        def priority(node):
-            indexes = [states[p]["entry_index"] for p in node["prerequisites"] if states[p]["reached"]]
-            return max(indexes, default=-1)
-
-        target = None if solved else (max(pending, key=lambda n: states[n["id"]]["entry_index"]) if pending else
-                                      max(ready, key=priority) if ready else None)
+        target, plan = (None, None) if solved else self.planner.select(states, ready, pending)
+        hint_node = target
+        if target is not None and target not in pending:
+            predecessors = [node for node in self.milestones if node["id"] in self.incoming[target["id"]]
+                            and states[node["id"]]["confirmed"]]
+            if predecessors:
+                predecessor = max(predecessors, key=lambda node: states[node["id"]]["entry_index"])
+                if len(predecessor["successors"]) == 1:
+                    hint_node = predecessor
         return {
             "solved": solved, "success_match": success_match,
             "milestones": list(states.values()), "next_milestone": target,
+            "hint_milestone": hint_node,
+            "completion_plan": plan,
             "ready_milestones": [n["id"] for n in ready],
             "hint_mode": "verify_action" if target in pending else "next_step",
         }

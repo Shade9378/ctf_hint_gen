@@ -126,7 +126,8 @@ class GraphTests(unittest.TestCase):
             item.pop("prerequisites")
             item.pop("successors")
         normalized = normalize_model(model)
-        self.assertEqual(normalized["milestones"][1]["prerequisites"], ["start"])
+        self.assertEqual(normalized["milestones"][0]["successors"], ["inspect"])
+        self.assertNotIn("prerequisites", normalized["milestones"][1])
         self.assertNotIn("prerequisites", model["milestones"][1])
 
 
@@ -175,7 +176,6 @@ class GenerationTests(unittest.TestCase):
         original = LLMMilestoneGenerator(Model(graph())).generate(solution=solution())
         merged = copy.deepcopy(original)
         merged["milestones"][0]["successors"].append("alternate")
-        merged["milestones"][2]["prerequisites"].append("alternate")
         merged["milestones"].append(node("alternate", "other key", ["start"], ["flag"]))
         new_trace = solution([event("artifact"), event("other key"), event("CTF{secret}")])
         result = LLMMilestoneGenerator(Model(merged)).generate(solution=new_trace, existing_model=original)
@@ -496,6 +496,12 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(result["status"], "solved")
         shell = StudentShell(prewarm_solution=False)
         self.assertEqual(shell.format_hint_result(result), "Challenge solved; no hint needed.")
+
+    def test_unrecognized_hint_format_does_not_dump_internal_fields(self):
+        shell = StudentShell(prewarm_solution=False)
+        result = {"status": "hint_generated", "hint_result": {"next_milestone": {
+            "concept": "legacy format", "private_data": "should not be displayed"}}}
+        self.assertEqual(shell.format_hint_result(result), "No hint available.")
 
     def test_existing_shell_parsers(self):
         shell = StudentShell(prewarm_solution=False)

@@ -1,10 +1,9 @@
 import argparse
 import json
 import subprocess
-import re
 
 from src.common.artifacts import save_json
-from src.common.model_json import linear_demo_graph
+
 from src.demo.catalog import ROOT, RUNTIME, challenges, select, challenge_dir, check_answer, hint_context
 from src.demo.runtime import stage, start, stop, doctor, reference_solve, IMAGE
 from src.components.llm.milestone_gen import LLMMilestoneGenerator
@@ -29,60 +28,30 @@ def prepare_hybrid(cid, model):
     solution = json.loads((directory / "solution.json").read_text())
     existing_path = directory / "hybrid_model.json"
     existing = json.loads(existing_path.read_text()) if existing_path.exists() else None
+    if existing and existing.get("hint_policy") != "input_verification_output_successors":
+        existing = None
     errors = []
-    candidates = []
-    per_step = []
-    for entry in solution["history"][:-1]:
-        lines = [line.strip() for line in entry["output"].splitlines()
-                 if 3 <= len(line.strip()) <= 110 and solution["verified_flag"] not in line]
-        relevant = [line for line in lines if any(word in line for word in
-                    ("charAt", "hexBytes", "def arg133", "JPEG", "License", "Linux", "OPENSSH", ".ssh", "vulture", "constraints", "integer", "exponent", "values", "Access granted"))]
-        selected_evidence = [re.escape(line) for line in (relevant or lines)[:3]]
-        per_step.append(selected_evidence)
-        candidates.extend(selected_evidence)
-    candidates = list(dict.fromkeys(candidates))
-    flag_pattern = select(cid)["flag_pattern"]
-    called = [False]
+
     class FeedbackClient:
         def generate_structured(self, prompt, schema):
-            called[0] = True
             feedback = "\nPrevious validation errors to fix:\n" + "\n".join(errors) if errors else ""
-            first = next(group for group in per_step if group)
-            middle = next(([value for value in group if value not in first] for group in per_step[1:]
-                           if any(value not in first for value in group)), first)
-            bounded = linear_demo_graph(schema, [first, middle, [flag_pattern]])
-            bounded["properties"]["success_evidence"]["enum"] = [flag_pattern]
-            prompt += "\nUse three ordered milestones m1, m2, m3. Root m1 has no prerequisite and successor m2; m2 requires m1 and has successor m3; final m3 requires m2 and has no successor. Choose distinct non-final evidence from the permitted observed-output regexes. Only the final milestone uses the generic flag regex. Permitted evidence: " + json.dumps(candidates)
-            data = model.generate_structured(prompt + feedback, bounded)
-            save_json(directory / "last_model_candidate.json", data)
-            nodes = data["milestones"]
-            if nodes[-1]["output_evidence"] != flag_pattern:
-                raise ValueError("The final milestone must use the generic flag evidence.")
-            evidence = [n["output_evidence"] for n in nodes[:-1]]
-            if flag_pattern in evidence or len(set(evidence)) != len(evidence):
-                raise ValueError("Non-final milestones need distinct observed evidence, not the flag pattern.")
-            return data
+            return model.generate_structured(prompt + feedback, schema)
+
     for attempt in range(3):
         try:
             generated = LLMMilestoneGenerator(FeedbackClient()).generate_to_file(
                 solution=solution, output_path=existing_path,
                 challenge_id=cid, challenge_name=select(cid)["title"],
                 challenge_context=select(cid)["context"], existing_model=existing)
-            metadata_path = directory / "model_generation.json"
-            prior = json.loads(metadata_path.read_text()) if metadata_path.exists() else {}
-            usage = model.last_usage if called[0] else prior.get("usage", {})
-            save_json(metadata_path,
-                      dict(status="passed", attempts=attempt+1, usage=usage, cache_reused=not called[0],
-                           origin="SLM generation from executed instructor reference using a three-phase backend scaffold",
-                           autonomous_solver_tested=False))
-            candidate = directory / "last_model_candidate.json"
-            if candidate.exists():
-                candidate.unlink()
+            save_json(directory / "model_generation.json", dict(
+                status="passed", attempts=attempt + 1, usage=getattr(model, "last_usage", {}),
+                origin="LLM milestone graph from an executed instructor reference",
+                autonomous_solver_tested=False))
             return generated
         except (ValueError, KeyError, TypeError) as exc:
             errors.append(str(exc))
     save_json(directory / "model_generation.json", dict(status="failed", errors=errors))
-    raise RuntimeError(cid + ": SLM graph generation failed validation: " + errors[-1])
+    raise RuntimeError(cid + ": milestone generation failed validation: " + errors[-1])
 
 
 def verify(cid, *, model=None):

@@ -13,6 +13,7 @@ class RuleBasedSystem:
         self.progress_model = progress_model if progress_model is not None else self._load_json(self.progress_model_path)
 
         self.matcher = MilestoneMatcher(self.progress_model)
+        self.progress_model = self.matcher.progress_model
         self.hint_generator = HintGenerator()
 
     def run(
@@ -31,7 +32,7 @@ class RuleBasedSystem:
             status = "hint_generated"
             target_milestone = match_result["next_milestone"]
             hints = self.hint_generator.generate(
-                target_milestone, verify_action=match_result["hint_mode"] == "verify_action")
+                match_result["hint_milestone"], verify_action=match_result["hint_mode"] == "verify_action")
 
         return {
             "status": status,
@@ -47,6 +48,7 @@ class RuleBasedSystem:
             "hint_result": {
                 "status": "no_hint_needed" if target_milestone is None else "hints_generated",
                 "target_milestone": None if target_milestone is None else target_milestone["id"],
+                "hint_milestone": None if match_result["hint_milestone"] is None else match_result["hint_milestone"]["id"],
                 "hints": hints,
             },
         }

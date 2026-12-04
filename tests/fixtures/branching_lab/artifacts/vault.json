@@ -1,0 +1,9 @@
+{
+  "ciphertext": "XICWsfk2GshBwhpDFGq4VjQSg1wGd5p6cHDSX2X9yLXlLesrrw0MI9mork9aWIwa8g==",
+  "tag": "edefa74989a7c38c423565cbbdbcef61bfd12d0095df047a67a4bcf928f79988",
+  "fragment_sha256": {
+    "relay": "ab2405f5d8e00c5a12669cc52cce2ea147ce5762be997631c99bb56419c8b846",
+    "sensor": "f51a5945de0a732a403de0367e8a6a1cff7e4e39b5c4a48256818fc4f33a7516",
+    "routing": "0e403e0df88f46e5c1009f91d3696562dbb2441a091e8f0763480b87d07779e9"
+  }
+}

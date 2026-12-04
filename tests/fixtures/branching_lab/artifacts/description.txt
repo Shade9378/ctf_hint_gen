@@ -1,0 +1,19 @@
+Three exports, one recovery checkpoint.
+
+Recover a fragment from each of relay.export, sensor.csv and dispatch.b64.
+The relay export wraps compressed JSON in hexadecimal text. The sensor export
+contains byte samples indexed by sequence; its acquisition mask is XOR 0x23.
+The dispatch export uses Base64 around ROT13-transformed JSON.
+
+Create these recovered JSON files beside assemble.py:
+- relay.json with a relay_fragment field
+- sensor.json with a sensor_fragment field
+- routing.json with a routing_fragment field
+
+You can process the exports in any order. The dispatch export can be handled
+in separate decoding stages or in one Python pipeline; either route is enough.
+Once all three fragments are recovered, run python3 assemble.py to validate the
+checkpoint and unlock recovered.txt. Read that file and submit the flag.
+
+This fixture runs locally with Python, Bash, gzip, file and base64. It is an original
+challenge for testing required branches (all) and alternative routes (any).

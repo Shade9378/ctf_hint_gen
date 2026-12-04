@@ -2,10 +2,41 @@ import json
 import threading
 import time
 import sys
+import copy
 from contextlib import contextmanager
 
 DEFAULT_MODEL = "Qwen/Qwen3-1.7B"
 DEFAULT_REVISION = "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e"
+
+
+def local_grammar_schema(schema):
+    result = copy.deepcopy(schema)
+
+    def relax(value):
+        if isinstance(value, dict):
+            if value.get("type") == "string":
+                value.pop("minLength", None)
+                value.pop("maxLength", None)
+            alternatives = value.get("anyOf")
+            if (value.get("type") == "object" and alternatives
+                    and all(isinstance(branch, dict) and set(branch) == {"required"} for branch in alternatives)):
+                base = {key: item for key, item in value.items() if key != "anyOf"}
+                branches = []
+                for branch in alternatives:
+                    expanded = copy.deepcopy(base)
+                    expanded["required"] = list(dict.fromkeys(base.get("required", []) + branch["required"]))
+                    branches.append(expanded)
+                value.clear()
+                value["anyOf"] = branches
+            for child in value.values():
+                relax(child)
+        elif isinstance(value, list):
+            for child in value:
+                relax(child)
+
+    # xgrammar length bounds reject escaped strings, so final validation check those instead
+    relax(result)
+    return result
 
 
 class ThinkingGrammar:
@@ -105,7 +136,7 @@ class HuggingFaceModelClient:
             if prompt_tokens + output_limit > maximum:
                 raise ValueError(f"Prompt ({prompt_tokens} tokens) plus output limit ({output_limit}) exceeds "
                                  f"the model context ({maximum}). Reduce the token limit or log size.")
-            compiled = self.grammar_compiler.compile_json_schema(schema, any_whitespace=False, separators=(",", ":"))
+            compiled = self.grammar_compiler.compile_json_schema(local_grammar_schema(schema), any_whitespace=False, separators=(",", ":"))
             if cancel_event is not None and cancel_event.is_set():
                 raise RuntimeError("Generation cancelled.")
             # CPU grammar masking avoid a host compiler-header dependency on WSL
@@ -150,7 +181,13 @@ class HuggingFaceModelClient:
             print("Local SLM: {} output tokens in {} seconds".format(len(completion), self.last_usage["seconds"]), file=sys.stderr, flush=True)
             if len(completion) >= output_limit and not raw.endswith("}"):
                 raise ValueError("Local model output reached its token limit.")
-            return json.loads(raw)
+            from jsonschema import Draft202012Validator, ValidationError
+            result = json.loads(raw)
+            try:
+                Draft202012Validator(schema).validate(result)
+            except ValidationError:
+                raise ValueError("Local model JSON does not match the requested response schema.") from None
+            return result
 
     def generate(self, prompt, *, system=None):
         return json.dumps(self.generate_structured(prompt, dict(type="object")))

@@ -132,14 +132,15 @@ class DemoTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Could not inspect"):
                 remove_container("owned-resource")
 
-    def test_constrained_graph_keeps_generic_schema_unchanged(self):
-        from src.common.model_json import linear_demo_graph
-        constrained = linear_demo_graph(GRAPH_SCHEMA, [["first"],["second"],["flag"]])
-        self.assertIn("items", GRAPH_SCHEMA["properties"]["milestones"])
-        nodes = constrained["properties"]["milestones"]["prefixItems"]
-        self.assertEqual(nodes[0]["properties"]["prerequisites"]["const"], [])
-        self.assertEqual(nodes[-1]["properties"]["successors"]["const"], [])
-        self.assertEqual(nodes[1]["properties"]["output_evidence"]["enum"], ["second"])
+    def test_graph_schema_allows_action_nodes_and_full_oni_path(self):
+        from jsonschema import Draft202012Validator
+        graph = rule_model("operation_oni")
+        public = {key: graph[key] for key in ("challenge_id", "challenge_name", "success_evidence")}
+        fields = set(GRAPH_SCHEMA["properties"]["milestones"]["items"]["properties"])
+        public["milestones"] = [{key: value for key, value in node.items() if key in fields}
+                                for node in graph["milestones"]]
+        Draft202012Validator(GRAPH_SCHEMA).validate(public)
+        self.assertEqual(len(public["milestones"]), 12)
 
     def test_model_schema_is_used_without_an_api_key(self):
         class StructuredFake:

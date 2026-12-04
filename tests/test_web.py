@@ -294,6 +294,10 @@ class WebTests(unittest.TestCase):
         self.assertEqual(result["progress"]["current"]["id"], "m1")
         self.assertTrue(any("JPEG" in item["text"] for item in result["progress"]["evidence"]))
         self.assertTrue(result["progress"]["next"])
+        plan = result["progress"]["completion_plan"]
+        self.assertEqual(plan["next_milestone"], "m2_input")
+        self.assertEqual(plan["remaining_action_count"], 2)
+        self.assertTrue(any(item["id"] == "m2_input" and item["recommended"] for item in result["progress"]["next"]))
         self.assertNotIn("hints", result["progress"])
 
     def test_hybrid_hint_without_a_generated_model_is_not_counted_as_success(self):
@@ -340,10 +344,13 @@ class WebTests(unittest.TestCase):
                             {"action": "submit_flag", "flag": "picoCTF{test_value}"},
                             {"challenge_id": "information", "challenge_name": "Information",
                              "success_evidence": DEFAULT_FLAG_PATTERN, "milestones": [
+                                 {"id": "attempt", "goal": "Inspect artifact", "input_evidence": "cat artifact",
+                                  "successors": ["m1"], "hints": hints(),
+                                  "verification_hints": hints("Check that the artifact was actually read")},
                                  {"id": "m1", "goal": "Inspect artifact", "output_evidence": "artifact",
-                                  "prerequisites": [], "prerequisite_mode": "any", "hints": hints()},
+                                  "successors": ["m2"], "join_mode": "any", "hints": hints()},
                                  {"id": "m2", "goal": "Recover candidate", "output_evidence": DEFAULT_FLAG_PATTERN,
-                                  "prerequisites": ["m1"], "prerequisite_mode": "any", "hints": hints()}]}])
+                                  "successors": [], "join_mode": "any", "hints": hints()}]}])
 
             def handler(request):
                 requests.append(json.loads(request.content))
@@ -681,6 +688,9 @@ class WebTests(unittest.TestCase):
             self.assertEqual(self.client.get(path).status_code, 404)
         text = self.client.get("/api/challenges").text
         self.assertEqual(len(json.loads(text)["challenges"]), 9)
+        self.assertNotIn("branching_lab", text)
+        self.assertEqual(self.client.post("/api/sessions", json={"challenge_id": "branching_lab"}).status_code, 404)
+        self.assertEqual(self.client.get("/tests/fixtures/branching_lab/model.json").status_code, 404)
         for private_field in ["source_dir", "flag_pattern", "flag_sha256", "verified_flag"]:
             self.assertNotIn(private_field, text)
 

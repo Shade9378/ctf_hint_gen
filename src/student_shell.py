@@ -157,6 +157,8 @@ class StudentShell:
         if self.hybrid_model_path.exists():
             with self.hybrid_model_path.open(encoding="utf-8") as stream:
                 existing = json.load(stream)
+            if existing.get("hint_policy") != "input_verification_output_successors":
+                existing = None
         model = LLMMilestoneGenerator(self.model_client).generate_to_file(
             solution=solution, output_path=self.hybrid_model_path,
             challenge_context=self.challenge_context, existing_model=existing,
@@ -375,25 +377,7 @@ class StudentShell:
             key = HINT_LEVELS[hint_level-1] if 1 <= hint_level <= len(HINT_LEVELS) else HINT_LEVELS[0]
             return hints.get(key, "No hint available.")
 
-        if "hint" in hint_result:
-            return str(hint_result["hint"])
-
-        next_milestone = hint_result.get("next_milestone")
-
-        if isinstance(next_milestone, dict):
-            if hint_level == 1:
-                return next_milestone.get("concept", "No hint available.")
-
-            if hint_level == 2:
-                return next_milestone.get("observation", "No hint available.")
-
-            if hint_level == 3:
-                return next_milestone.get("tool_used", "No hint available.")
-
-            if hint_level == 4:
-                return next_milestone.get("next_cmd", "No hint available.")
-
-        return json.dumps(result, indent=2, ensure_ascii=False)
+        return "No hint available."
 
     def print_solution_status(self) -> None:
         if self.hybrid_model_path and self.hybrid_model_path.exists():

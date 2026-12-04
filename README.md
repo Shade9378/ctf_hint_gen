@@ -2,9 +2,11 @@
 
 This repository contains the research prototype of the rule-based hint system developed as part of the Design of Progress-Aware Hint Systems for CTF-Based Cybersecurity Education project during REUSE 2026 program at Carnegie Mellon University.
 
-## Challenges
+## Demo
 
-The demos use nine picoCTF challenges across three categories and difficulty levels, as categorized by CyLab Academy:
+![Demo interface](assets/demo.png)
+
+To allow for easier demonstration, I also included a web-based demo containing nine problems across three categories and difficulty levels, taken from CyLab Academy, as well as a webshell replicating the one in CyLab Academy that users can work directly in, test the hint systems, and see how they work internally. The nine challenges that I used for the demo are:
 
 | Category | Easy | Medium | Hard |
 | --- | --- | --- | --- |
@@ -18,6 +20,8 @@ The demos use nine picoCTF challenges across three categories and difficulty lev
 - **API:** OpenAI and Anthropic. Anthropic thinking defaults to adaptive; older models may require `--api-thinking enabled`.
 
 ## Setup and run
+
+Because I cannot afford hosting infrastructure or API usage, the demo is currently available for local use only. To set up the demo, please follow the steps below.
 
 ### 1. Prepare the demo environments
 
@@ -90,12 +94,20 @@ Set the API key environment variable in the terminal before starting the server.
 | `src/web/` | Backend routes, temporary sessions, generation, and startup configuration |
 | `src/systems/` | Rule-based, LLM-only, and hybrid hint systems |
 | `src/components/llm/` | Solver controller and milestone-model generation |
-| `src/components/rule_based/` | Evidence matching and hint allocation |
+| `src/components/rule_based/` | Evidence matching, completion planning, and hint allocation |
 | `src/components/retrieval.py` | picoCTF Primer retrieval and supplemental web search |
 | `src/local_model.py`, `src/api_model.py` | Local model and API clients |
 | `src/demo/` | Challenge catalog, authored hints, Docker lifecycle, and reference workflows |
 | `demo.py`, `docker/Dockerfile.demo` | Demo preparation, verification, and challenge image |
 | `config/`, `tests/` | Example model configurations and automated tests |
+
+## Limitations
+
+**Limited visibility into student activities:** Right now, the system primarily relies on commands and outputs captured through the provided webshell to track student progress. This can be problematic when students work outside of the webshell, such as writing scripts in VS Code, using GUI-based tools like Wireshark, or manipulating the DOM through browser developer tools. Future work would include exploring ways to capture student activities across different tools and interfaces and determining how to incorporate these different sources of information into the existing progress-tracking mechanism without introducing too much noise or compromising student privacy.
+
+**Incomplete milestone graph coverage:** Many times there are multiple ways to solve a CTF challenge, and the milestone graph may not account for all possible solution paths, so even if a student is making valid progress toward the solution, the system may fail to recognize it and generate hints that direct the student back toward a solution path represented in the graph. For this reason, instructors should try to take into consideration as many alternative solution paths as possible when constructing the graph. For the hybrid system, running the LLM solver multiple times could help discover additional solution paths and improve graph coverage, although this would also increase computational costs.
+
+**Hint quality is not guaranteed:** While the solution verification loop helps ensure that the solution context used to generate hints is valid, this does not necessarily translate into good pedagogical hints. The LLM can still generate hints that are too vague, reveal too much of the solution, or are not appropriate given the student's current understanding.
 
 ## Acknowledgement
 

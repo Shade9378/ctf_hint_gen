@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from src.local_model import HuggingFaceModelClient, ThinkingGrammar, split_thinking_tokens
+from src.local_model import HuggingFaceModelClient, ThinkingGrammar, split_thinking_tokens, local_grammar_schema
 
 
 class TokenIds:
@@ -55,7 +55,28 @@ class ThinkingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exceeds the model context"):
                 client.generate_structured("test", {}, max_new_tokens=10000)
             self.assertEqual(client.model.generate.call_count, 2)
+            with self.assertRaisesRegex(ValueError, "requested response schema"):
+                client.generate_structured("test", {"type": "object", "required": ["needed"]}, max_new_tokens=17)
         self.assertEqual(client.max_new_tokens, 8192)
+
+    def test_local_grammar_preserves_input_output_requirement_without_mutating_schema(self):
+        import copy
+        from jsonschema import Draft202012Validator, ValidationError
+        from src.common.model_json import NODE_SCHEMA
+        from tests.test_architecture import node, hints
+        before = copy.deepcopy(NODE_SCHEMA)
+        transformed = local_grammar_schema(NODE_SCHEMA)
+        self.assertEqual(NODE_SCHEMA, before)
+        action = node("action", "temporary", children=["state"])
+        action.pop("prerequisites")
+        action["join_mode"] = action.pop("prerequisite_mode")
+        action.pop("output_evidence")
+        action["input_evidence"] = "inspect"
+        action["verification_hints"] = hints()
+        Draft202012Validator(transformed).validate(action)
+        action.pop("verification_hints")
+        with self.assertRaises(ValidationError):
+            Draft202012Validator(transformed).validate(action)
 
     def test_json_grammar_starts_only_after_generated_thinking_end(self):
         captured = []

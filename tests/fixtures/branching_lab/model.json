@@ -1,0 +1,393 @@
+{
+  "challenge_id": "branching_lab",
+  "challenge_name": "Branching Lab",
+  "success_evidence": "(?:picoCTF|academy)\\{[^}\\r\\n]+\\}",
+  "milestones": [
+    {
+      "id": "inspect_exports",
+      "goal": "Inspect the supplied exports",
+      "input_evidence": "\\bls\\b",
+      "successors": [
+        "exports_ready"
+      ],
+      "is_success": false,
+      "hints": {
+        "level_1_conceptual": "Independent exports can hold different pieces of one recovery secret.",
+        "level_2_observation": "Identify the supplied data files before working on their individual formats.",
+        "level_3_method_tool": "List the directory and read the instructions to distinguish data from the recovery script.",
+        "level_4_bottom_out": "Run `ls -1` in /challenge and inspect CHALLENGE.md."
+      },
+      "verification_hints": {
+        "level_1_conceptual": "Check the result of this action before treating its output as available.",
+        "level_2_observation": "relay.export, sensor.csv and dispatch.b64 should all appear in the listing.",
+        "level_3_method_tool": "Inspect the produced artifact and the command exit status; missing output does not confirm success.",
+        "level_4_bottom_out": "Run `ls -1` and check all three export names."
+      },
+      "milestone": "inspect_exports",
+      "join_mode": "all"
+    },
+    {
+      "id": "exports_ready",
+      "goal": "Three independent exports identified",
+      "output_evidence": "(?s)(?=.*relay\\.export)(?=.*sensor\\.csv)(?=.*dispatch\\.b64)",
+      "successors": [
+        "relay_extract",
+        "sensor_order",
+        "routing_cli",
+        "routing_python"
+      ],
+      "is_success": false,
+      "hints": {
+        "level_1_conceptual": "Use the confirmed result to decide which recovery step can be done next.",
+        "level_2_observation": "The current artifact is available; other required branches may still need work.",
+        "level_3_method_tool": "Follow one eligible successor and inspect the evidence it produces.",
+        "level_4_bottom_out": "Continue with the recommended next action shown in the progress panel."
+      },
+      "milestone": "exports_ready",
+      "join_mode": "all"
+    },
+    {
+      "id": "relay_extract",
+      "goal": "Extract the compressed relay payload",
+      "input_evidence": "(?s)relay\\.export.*fromhex|fromhex.*relay\\.export",
+      "successors": [
+        "relay_compressed"
+      ],
+      "is_success": false,
+      "hints": {
+        "level_1_conceptual": "A text export can describe binary data that needs to be reconstructed before unpacking.",
+        "level_2_observation": "relay.export labels its payload as hexadecimal around gzip-compressed JSON.",
+        "level_3_method_tool": "Read the payload with json and convert the hexadecimal bytes with bytes.fromhex.",
+        "level_4_bottom_out": "Save `bytes.fromhex(data['payload'])` from relay.export as relay.gz, then run `file relay.gz`."
+      },
+      "verification_hints": {
+        "level_1_conceptual": "Check the result of this action before treating its output as available.",
+        "level_2_observation": "relay.gz should be recognized as gzip compressed data.",
+        "level_3_method_tool": "Inspect the produced artifact and the command exit status; missing output does not confirm success.",
+        "level_4_bottom_out": "Run `file relay.gz` and check its format."
+      },
+      "milestone": "relay_extract",
+      "join_mode": "all"
+    },
+    {
+      "id": "relay_compressed",
+      "goal": "Compressed relay payload reconstructed",
+      "output_evidence": "gzip compressed data",
+      "successors": [
+        "relay_unpack"
+      ],
+      "is_success": false,
+      "hints": {
+        "level_1_conceptual": "The reconstructed binary still contains a compression layer.",
+        "level_2_observation": "Unpacking relay.gz should reveal a JSON object with a relay_fragment field.",
+        "level_3_method_tool": "Use gzip to decompress it, then inspect the JSON before passing it to the checkpoint.",
+        "level_4_bottom_out": "Run `gzip -dc relay.gz > relay.json; cat relay.json` and inspect relay_fragment. "
+      },
+      "milestone": "relay_compressed",
+      "join_mode": "all"
+    },
+    {
+      "id": "relay_unpack",
+      "goal": "Recover the relay fragment",
+      "input_evidence": "(?s)\\b(?:gzip|gunzip)\\b.*relay\\.gz",
+      "successors": [
+        "relay_ready"
+      ],
+      "is_success": false,
+      "hints": {
+        "level_1_conceptual": "The reconstructed binary still contains a compression layer.",
+        "level_2_observation": "Unpacking relay.gz should reveal a JSON object with a relay_fragment field.",
+        "level_3_method_tool": "Use gzip to decompress it, then inspect the JSON before passing it to the checkpoint.",
+        "level_4_bottom_out": "Run `gzip -dc relay.gz > relay.json; cat relay.json` and inspect relay_fragment. "
+      },
+      "verification_hints": {
+        "level_1_conceptual": "Check the result of this action before treating its output as available.",
+        "level_2_observation": "relay.json should contain a 24-character hexadecimal relay_fragment.",
+        "level_3_method_tool": "Inspect the produced artifact and the command exit status; missing output does not confirm success.",
+        "level_4_bottom_out": "Run `cat relay.json` and inspect relay_fragment."
+      },
+      "milestone": "relay_unpack",
+      "join_mode": "all"
+    },
+    {
+      "id": "relay_ready",
+      "goal": "Relay fragment recovered",
+      "output_evidence": "\"relay_fragment\"\\s*:\\s*\"[0-9a-f]{24}\"",
+      "successors": [
+        "assemble"
+      ],
+      "is_success": false,
+      "hints": {
+        "level_1_conceptual": "This checkpoint combines three independent results; one recovered fragment is not sufficient.",
+        "level_2_observation": "relay.json, sensor.json and routing.json must each contain their recovered fragment.",
+        "level_3_method_tool": "Use the supplied recovery script to validate the three files together and unlock the result.",
+        "level_4_bottom_out": "Run `python3 assemble.py` from /challenge. If it names a missing or invalid file, finish that branch first."
+      },
+      "milestone": "relay_ready",
+      "join_mode": "all"
+    },
+    {
+      "id": "sensor_order",
+      "goal": "Order the indexed sensor samples",
+      "input_evidence": "(?s)(?:DictReader|csv).*sensor\\.csv|sensor\\.csv.*(?:DictReader|csv)",
+      "successors": [
+        "sensor_ordered"
+      ],
+      "is_success": false,
+      "hints": {
+        "level_1_conceptual": "The order of recorded samples can matter as much as the sample values.",
+        "level_2_observation": "sensor.csv has sequence numbers, but its rows are not in sequence order.",
+        "level_3_method_tool": "Parse the CSV and sort by the numeric sequence field before collecting value bytes.",
+        "level_4_bottom_out": "Sort sensor.csv by integer sequence, save the value list as sensor_ordered.json, then inspect it with cat."
+      },
+      "verification_hints": {
+        "level_1_conceptual": "Check the result of this action before treating its output as available.",
+        "level_2_observation": "There should be 24 samples in numeric sequence order.",
+        "level_3_method_tool": "Inspect the produced artifact and the command exit status; missing output does not confirm success.",
+        "level_4_bottom_out": "Run `cat sensor_ordered.json` and check that it contains 24 ordered values."
+      },
+      "milestone": "sensor_order",
+      "join_mode": "all"
+    },
+    {
+      "id": "sensor_ordered",
+      "goal": "Sensor samples ordered",
+      "output_evidence": "(?m)^\\[(?:\\d+, ){23}\\d+\\]$",
+      "successors": [
+        "sensor_decode"
+      ],
+      "is_success": false,
+      "hints": {
+        "level_1_conceptual": "Applying the same XOR mask again reverses an XOR transformation.",
+        "level_2_observation": "The acquisition mask is 0x23 and must be applied to the ordered byte values.",
+        "level_3_method_tool": "XOR every value with 0x23, turn the resulting bytes into text and store the recovered field.",
+        "level_4_bottom_out": "Decode sensor_ordered.json using `bytes(x ^ 0x23 for x in values).decode()`. Save it as sensor_fragment in sensor.json, then run `cat sensor.json`."
+      },
+      "milestone": "sensor_ordered",
+      "join_mode": "all"
+    },
+    {
+      "id": "sensor_decode",
+      "goal": "Undo the sensor acquisition mask",
+      "input_evidence": "(?s)(?:\\^\\s*(?:0x23|35)|xor).*sensor_ordered\\.json|sensor_ordered\\.json.*(?:\\^\\s*(?:0x23|35)|xor)",
+      "successors": [
+        "sensor_ready"
+      ],
+      "is_success": false,
+      "hints": {
+        "level_1_conceptual": "Applying the same XOR mask again reverses an XOR transformation.",
+        "level_2_observation": "The acquisition mask is 0x23 and must be applied to the ordered byte values.",
+        "level_3_method_tool": "XOR every value with 0x23, turn the resulting bytes into text and store the recovered field.",
+        "level_4_bottom_out": "Decode sensor_ordered.json using `bytes(x ^ 0x23 for x in values).decode()`. Save it as sensor_fragment in sensor.json, then run `cat sensor.json`."
+      },
+      "verification_hints": {
+        "level_1_conceptual": "Check the result of this action before treating its output as available.",
+        "level_2_observation": "sensor.json should contain a 24-character hexadecimal sensor_fragment.",
+        "level_3_method_tool": "Inspect the produced artifact and the command exit status; missing output does not confirm success.",
+        "level_4_bottom_out": "Run `cat sensor.json` and inspect sensor_fragment."
+      },
+      "milestone": "sensor_decode",
+      "join_mode": "all"
+    },
+    {
+      "id": "sensor_ready",
+      "goal": "Sensor fragment recovered",
+      "output_evidence": "\"sensor_fragment\"\\s*:\\s*\"[0-9a-f]{24}\"",
+      "successors": [
+        "assemble"
+      ],
+      "is_success": false,
+      "hints": {
+        "level_1_conceptual": "This checkpoint combines three independent results; one recovered fragment is not sufficient.",
+        "level_2_observation": "relay.json, sensor.json and routing.json must each contain their recovered fragment.",
+        "level_3_method_tool": "Use the supplied recovery script to validate the three files together and unlock the result.",
+        "level_4_bottom_out": "Run `python3 assemble.py` from /challenge. If it names a missing or invalid file, finish that branch first."
+      },
+      "milestone": "sensor_ready",
+      "join_mode": "all"
+    },
+    {
+      "id": "routing_cli",
+      "goal": "Decode dispatch in separate stages",
+      "input_evidence": "\\bbase64\\s+-d\\s+(?:/challenge/)?dispatch\\.b64",
+      "successors": [
+        "routing_rotated"
+      ],
+      "is_success": false,
+      "hints": {
+        "level_1_conceptual": "Removing an outer encoding does not guarantee that the remaining text is readable.",
+        "level_2_observation": "dispatch.b64 has a Base64 transport layer around rotated JSON text.",
+        "level_3_method_tool": "Decode Base64 into a separate file so the remaining transformation can be inspected.",
+        "level_4_bottom_out": "Run `base64 -d dispatch.b64 > dispatch.rot13; cat dispatch.rot13`."
+      },
+      "verification_hints": {
+        "level_1_conceptual": "Check the result of this action before treating its output as available.",
+        "level_2_observation": "The decoded text should show a rotated JSON field name, ebhgvat_sentzrag.",
+        "level_3_method_tool": "Inspect the produced artifact and the command exit status; missing output does not confirm success.",
+        "level_4_bottom_out": "Run `cat dispatch.rot13` and inspect the rotated field name."
+      },
+      "milestone": "routing_cli",
+      "join_mode": "all"
+    },
+    {
+      "id": "routing_rotated",
+      "goal": "Dispatch transport decoded",
+      "output_evidence": "\"ebhgvat_sentzrag\"\\s*:",
+      "successors": [
+        "routing_rotate"
+      ],
+      "is_success": false,
+      "hints": {
+        "level_1_conceptual": "ROT13 changes letters while preserving JSON punctuation and digits.",
+        "level_2_observation": "The rotated field name in dispatch.rot13 should become routing_fragment.",
+        "level_3_method_tool": "Use codecs.decode with rot_13, then parse and save the resulting JSON.",
+        "level_4_bottom_out": "Apply `codecs.decode(Path('dispatch.rot13').read_text(), 'rot_13')`, save the parsed object as routing.json, then inspect routing.json."
+      },
+      "milestone": "routing_rotated",
+      "join_mode": "all"
+    },
+    {
+      "id": "routing_rotate",
+      "goal": "Undo the dispatch letter rotation",
+      "input_evidence": "(?s)(?:codecs|rot_13).*dispatch\\.rot13|dispatch\\.rot13.*(?:codecs|rot_13)",
+      "successors": [
+        "routing_ready"
+      ],
+      "is_success": false,
+      "hints": {
+        "level_1_conceptual": "ROT13 changes letters while preserving JSON punctuation and digits.",
+        "level_2_observation": "The rotated field name in dispatch.rot13 should become routing_fragment.",
+        "level_3_method_tool": "Use codecs.decode with rot_13, then parse and save the resulting JSON.",
+        "level_4_bottom_out": "Apply `codecs.decode(Path('dispatch.rot13').read_text(), 'rot_13')`, save the parsed object as routing.json, then inspect routing.json."
+      },
+      "verification_hints": {
+        "level_1_conceptual": "Check the result of this action before treating its output as available.",
+        "level_2_observation": "routing.json should contain routing_fragment and the command should print its recovered value.",
+        "level_3_method_tool": "Inspect the produced artifact and the command exit status; missing output does not confirm success.",
+        "level_4_bottom_out": "Run `cat routing.json` and inspect routing_fragment."
+      },
+      "milestone": "routing_rotate",
+      "join_mode": "all"
+    },
+    {
+      "id": "routing_python",
+      "goal": "Recover dispatch in one Python pipeline",
+      "input_evidence": "(?s)b64decode.*dispatch\\.b64|dispatch\\.b64.*b64decode",
+      "successors": [
+        "routing_ready"
+      ],
+      "is_success": false,
+      "hints": {
+        "level_1_conceptual": "Several known representation changes can be composed in one pipeline.",
+        "level_2_observation": "dispatch.b64 requires Base64 decoding followed by ROT13 before JSON parsing.",
+        "level_3_method_tool": "Use base64.b64decode, codecs.decode and json.loads in that order.",
+        "level_4_bottom_out": "Read dispatch.b64, Base64-decode it, apply rot_13 to the decoded text, and save the parsed object to routing.json. Inspect the result with `cat routing.json`."
+      },
+      "verification_hints": {
+        "level_1_conceptual": "Check the result of this action before treating its output as available.",
+        "level_2_observation": "routing.json should contain routing_fragment without needing dispatch.rot13.",
+        "level_3_method_tool": "Inspect the produced artifact and the command exit status; missing output does not confirm success.",
+        "level_4_bottom_out": "Run `cat routing.json` and inspect routing_fragment."
+      },
+      "milestone": "routing_python",
+      "join_mode": "all"
+    },
+    {
+      "id": "routing_ready",
+      "goal": "Routing fragment recovered through either route",
+      "output_evidence": "\"routing_fragment\"\\s*:\\s*\"[0-9a-f]{24}\"",
+      "successors": [
+        "assemble"
+      ],
+      "is_success": false,
+      "hints": {
+        "level_1_conceptual": "This checkpoint combines three independent results; one recovered fragment is not sufficient.",
+        "level_2_observation": "relay.json, sensor.json and routing.json must each contain their recovered fragment.",
+        "level_3_method_tool": "Use the supplied recovery script to validate the three files together and unlock the result.",
+        "level_4_bottom_out": "Run `python3 assemble.py` from /challenge. If it names a missing or invalid file, finish that branch first."
+      },
+      "join_mode": "any",
+      "milestone": "routing_ready"
+    },
+    {
+      "id": "assemble",
+      "goal": "Validate all three fragments at the checkpoint",
+      "input_evidence": "\\bpython\\d*\\s+(?:/challenge/)?assemble\\.py",
+      "successors": [
+        "checkpoint_ready"
+      ],
+      "is_success": false,
+      "hints": {
+        "level_1_conceptual": "This checkpoint combines three independent results; one recovered fragment is not sufficient.",
+        "level_2_observation": "relay.json, sensor.json and routing.json must each contain their recovered fragment.",
+        "level_3_method_tool": "Use the supplied recovery script to validate the three files together and unlock the result.",
+        "level_4_bottom_out": "Run `python3 assemble.py` from /challenge. If it names a missing or invalid file, finish that branch first."
+      },
+      "verification_hints": {
+        "level_1_conceptual": "Check the result of this action before treating its output as available.",
+        "level_2_observation": "The script must accept relay, sensor and routing together before producing recovered.txt.",
+        "level_3_method_tool": "Inspect the produced artifact and the command exit status; missing output does not confirm success.",
+        "level_4_bottom_out": "Run `python3 assemble.py` and look for `Checkpoint accepted: relay, sensor, routing`."
+      },
+      "join_mode": "all",
+      "milestone": "assemble"
+    },
+    {
+      "id": "checkpoint_ready",
+      "goal": "All required recovery fragments validated",
+      "output_evidence": "Checkpoint accepted: relay, sensor, routing",
+      "successors": [
+        "read_result"
+      ],
+      "is_success": false,
+      "hints": {
+        "level_1_conceptual": "Passing the checkpoint creates the result file; you still need to inspect it.",
+        "level_2_observation": "The recovery script writes recovered.txt only after validating every required fragment.",
+        "level_3_method_tool": "Read the recovered file and preserve the complete candidate when submitting it.",
+        "level_4_bottom_out": "Run `cat recovered.txt` and submit the exact candidate printed."
+      },
+      "milestone": "checkpoint_ready",
+      "join_mode": "all"
+    },
+    {
+      "id": "read_result",
+      "goal": "Read the unlocked result",
+      "input_evidence": "\\b(?:cat|head)\\s+(?:/challenge/)?recovered\\.txt",
+      "successors": [
+        "flag"
+      ],
+      "is_success": false,
+      "hints": {
+        "level_1_conceptual": "Passing the checkpoint creates the result file; you still need to inspect it.",
+        "level_2_observation": "The recovery script writes recovered.txt only after validating every required fragment.",
+        "level_3_method_tool": "Read the recovered file and preserve the complete candidate when submitting it.",
+        "level_4_bottom_out": "Run `cat recovered.txt` and submit the exact candidate printed."
+      },
+      "verification_hints": {
+        "level_1_conceptual": "Check the result of this action before treating its output as available.",
+        "level_2_observation": "The successful output should contain a complete candidate with its prefix and braces.",
+        "level_3_method_tool": "Inspect the produced artifact and the command exit status; missing output does not confirm success.",
+        "level_4_bottom_out": "Submit the candidate from recovered.txt through Submit flag."
+      },
+      "milestone": "read_result",
+      "join_mode": "all"
+    },
+    {
+      "id": "flag",
+      "goal": "Flag recovered",
+      "output_evidence": "(?:picoCTF|academy)\\{[^}\\r\\n]+\\}",
+      "successors": [],
+      "is_success": true,
+      "hints": {
+        "level_1_conceptual": "Use the confirmed result to decide which recovery step can be done next.",
+        "level_2_observation": "The current artifact is available; other required branches may still need work.",
+        "level_3_method_tool": "Follow one eligible successor and inspect the evidence it produces.",
+        "level_4_bottom_out": "Continue with the recommended next action shown in the progress panel."
+      },
+      "milestone": "flag",
+      "join_mode": "all"
+    }
+  ],
+  "provenance": "instructor_authored_demo",
+  "schema_version": 3
+}

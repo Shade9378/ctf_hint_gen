@@ -564,7 +564,7 @@ function renderProgress(prefix, progress) {
   for (const [id, values] of [["matched-evidence", progress?.evidence || []], ["next-milestones", progress?.next || []]]) {
     $(prefix + id).replaceChildren(...values.map((item) => {
       const line = document.createElement("li");
-      line.textContent = item.goal ? `${item.id}: ${item.goal}` : `${item.id} / ${item.source}: ${item.text}`;
+      line.textContent = item.goal ? `${item.id}: ${item.goal}${item.recommended ? " (recommended)" : ""}` : `${item.id} / ${item.source}: ${item.text}`;
       return line;
     }));
   }

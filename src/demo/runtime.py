@@ -10,6 +10,7 @@ from src.common.milestones import HINT_LEVELS, normalize_model
 from src.demo.catalog import RUNTIME, select, challenge_dir, digest, flags_in, check_answer
 from src.demo.reference_steps import reference_steps
 from src.demo.hints import HINTS
+from src.demo.milestone_evidence import ACTION_PATTERNS, verification_hints
 
 IMAGE = "hint-demo:local"
 LABEL = "hint_gen.demo=1"
@@ -53,14 +54,20 @@ def rule_model(challenge_id):
     nodes = []
     for index, step in enumerate(steps):
         node_id = f"m{index+1}"
+        action_id = node_id + "_input"
         final = index == len(steps)-1
+        action_hints = dict(zip(HINT_LEVELS, HINTS[challenge_id][index]))
+        checks = verification_hints(challenge_id, index)
+        nodes.append(dict(
+            id=action_id, goal=step["goal"], input_evidence=ACTION_PATTERNS[challenge_id][index],
+            successors=[node_id], is_success=False, hints=action_hints, verification_hints=checks,
+        ))
         nodes.append(dict(
             id=node_id, milestone=node_id, goal=step["goal"],
             output_evidence=spec["flag_pattern"] if final else step["output_evidence"],
-            prerequisites=[] if final or not index else [f"m{index}"],
-            successors=[] if index >= len(steps)-2 else [f"m{index+2}"],
-            prerequisite_mode="all", is_success=final,
-            hints=dict(zip(HINT_LEVELS, HINTS[challenge_id][index])),
+            successors=[] if final else [f"m{index+2}_input"],
+            is_success=final,
+            hints=checks if final else dict(zip(HINT_LEVELS, HINTS[challenge_id][index+1])),
         ))
     return normalize_model(dict(challenge_id=challenge_id, challenge_name=spec["title"],
                                 success_evidence=spec["flag_pattern"], milestones=nodes,
