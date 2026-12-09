@@ -1,6 +1,6 @@
 # Progress-aware Hint Systems for Capture the flag (CTF) Cybersecurity Challenges
 
-This repository contains the research prototype of the rule-based hint system developed as part of the Design of Progress-Aware Hint Systems for CTF-Based Cybersecurity Education project during REUSE 2026 program at Carnegie Mellon University.
+This repository contains the research prototype hint systems developed as part of the Design of Progress-Aware Hint Systems for CTF-Based Cybersecurity Education project during REUSE 2026 program at Carnegie Mellon University.
 
 ![Demo interface](assets/demo.png)
 
