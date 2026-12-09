@@ -2,8 +2,6 @@
 
 This repository contains the research prototype of the rule-based hint system developed as part of the Design of Progress-Aware Hint Systems for CTF-Based Cybersecurity Education project during REUSE 2026 program at Carnegie Mellon University.
 
-## Demo
-
 ![Demo interface](assets/demo.png)
 
 To allow for easier demonstration, I also included a web-based demo containing nine problems across three categories and difficulty levels, taken from CyLab Academy, as well as a webshell replicating the one in CyLab Academy that users can work directly in, test the hint systems, and see how they work internally. The nine challenges that I used for the demo are:
